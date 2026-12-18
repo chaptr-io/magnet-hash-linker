@@ -7,6 +7,12 @@ import {
 } from '../shared/defaults.js';
 
 const api = getApi();
+
+const extVersionEl = document.getElementById('extVersion');
+if (extVersionEl && api?.runtime?.getManifest) {
+  extVersionEl.textContent = `v${api.runtime.getManifest().version}`;
+}
+
 const form = document.getElementById('settingsForm');
 const saveStatus = document.getElementById('saveStatus');
 const domainCategoriesList = document.getElementById('domainCategoriesList');

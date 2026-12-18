@@ -136,6 +136,10 @@ async function applyLabelIfConfigured(rpcUrl, torrentId, category) {
   }
 }
 
+function isDuplicateTorrentError(err) {
+  return /torrent already in session/i.test(err?.message || '');
+}
+
 export async function addMagnet(magnetUri, config, { addPaused = false } = {}) {
   const rpcUrl = await ensureAuthenticatedAndConnected(config);
   const options = buildTorrentOptions(config, { addPaused });
@@ -144,7 +148,16 @@ export async function addMagnet(magnetUri, config, { addPaused = false } = {}) {
     ? 'core.add_torrent_url'
     : 'core.add_torrent_magnet';
 
-  const torrentId = await rpcCall(rpcUrl, method, [magnetUri, options]);
+  let torrentId;
+  try {
+    torrentId = await rpcCall(rpcUrl, method, [magnetUri, options]);
+  } catch (err) {
+    if (isDuplicateTorrentError(err)) {
+      return { message: 'Torrent already exists in Deluge' };
+    }
+    throw err;
+  }
+
   if (!torrentId) {
     return { message: 'Torrent already exists in Deluge' };
   }
@@ -158,11 +171,19 @@ export async function addTorrentFile(fileBytes, filename, config, { addPaused = 
   const options = buildTorrentOptions(config, { addPaused });
   const base64 = await bytesToBase64(fileBytes);
 
-  const torrentId = await rpcCall(rpcUrl, 'core.add_torrent_file', [
-    filename || 'download.torrent',
-    base64,
-    options
-  ]);
+  let torrentId;
+  try {
+    torrentId = await rpcCall(rpcUrl, 'core.add_torrent_file', [
+      filename || 'download.torrent',
+      base64,
+      options
+    ]);
+  } catch (err) {
+    if (isDuplicateTorrentError(err)) {
+      return { message: 'Torrent already exists in Deluge' };
+    }
+    throw err;
+  }
 
   if (!torrentId) {
     return { message: 'Torrent already exists in Deluge' };
@@ -175,13 +196,16 @@ export async function addTorrentFile(fileBytes, filename, config, { addPaused = 
 export async function testConnection(config) {
   const rpcUrl = await ensureAuthenticatedAndConnected(config);
   let version = '';
-  try {
-    const info = await rpcCall(rpcUrl, 'daemon.info', []);
-    if (typeof info === 'string' && info.trim()) {
-      version = ` ${info.trim()}`;
+  for (const method of ['daemon.get_version', 'daemon.info']) {
+    try {
+      const info = await rpcCall(rpcUrl, method, []);
+      if (typeof info === 'string' && info.trim()) {
+        version = ` ${info.trim()}`;
+        break;
+      }
+    } catch {
+      // Try next method
     }
-  } catch {
-    // Some Deluge setups restrict daemon.info; connection is still verified
   }
   return { message: `Connected to Deluge${version}` };
 }

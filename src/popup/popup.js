@@ -9,6 +9,11 @@ import {
 
 const api = getApi();
 
+const extVersionEl = document.getElementById('extVersion');
+if (extVersionEl && api?.runtime?.getManifest) {
+  extVersionEl.textContent = `v${api.runtime.getManifest().version}`;
+}
+
 const enabledToggle = document.getElementById('enabledToggle');
 const currentDomainEl = document.getElementById('currentDomain');
 const siteAccessBtn = document.getElementById('siteAccessBtn');
