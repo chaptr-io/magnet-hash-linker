@@ -117,7 +117,8 @@ https://github.com/chaptr-io/magnet-hash-linker
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 1.0.3 | 2026-12-18 | Firefox MV3 compatibility fixes; qBittorrent v5 `stopped` support and scoped DNR rules; hardened context menu & toast feedback; content script performance and UX fixes. | Draft |
+| 1.0.4 | 2026-12-18 | Patch version bump. | Draft |
+| 1.0.3 | 2026-12-18 | Firefox MV3 compatibility fixes; qBittorrent v5 `stopped` support and scoped DNR rules; hardened context menu & toast feedback; content script performance and UX fixes. | Published |
 | 1.0.2 | 2026-12-18 | Display extension version in popup and settings UI. | Published |
 | 1.0.1 | 2026-12-18 | Shortened manifest description for Chrome Web Store. | Published |
 | 1.0.0 | 2026-12-02 | Initial release. | Published |
