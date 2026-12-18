@@ -2,7 +2,9 @@ import {
   getApi,
   loadSettings,
   saveSettings,
-  findMatchingDomainCategory
+  findMatchingDomainCategory,
+  getClientLabel,
+  REMOTE_CLIENTS
 } from '../shared/defaults.js';
 
 const api = getApi();
@@ -41,14 +43,20 @@ async function refreshSitePermission() {
   }
 }
 
-function isQbtOrigin() {
-  const rawUrl = settings?.clients?.qbittorrent?.url;
-  if (!rawUrl || !currentOriginPattern) return false;
-  try {
-    return `${new URL(rawUrl.trim()).origin}/*` === currentOriginPattern;
-  } catch {
-    return false;
+function getMatchingClientWebUi() {
+  if (!currentOriginPattern) return '';
+  for (const clientName of REMOTE_CLIENTS) {
+    const rawUrl = settings?.clients?.[clientName]?.url;
+    if (!rawUrl) continue;
+    try {
+      if (`${new URL(rawUrl.trim()).origin}/*` === currentOriginPattern) {
+        return getClientLabel(clientName);
+      }
+    } catch {
+      // ignore invalid URL
+    }
   }
+  return '';
 }
 
 function renderSiteState() {
@@ -61,9 +69,10 @@ function renderSiteState() {
 
   currentDomainEl.textContent = currentHost;
 
-  if (isQbtOrigin()) {
+  const clientWebUi = getMatchingClientWebUi();
+  if (clientWebUi) {
     siteAccessBtn.hidden = true;
-    siteHintEl.textContent = 'qBittorrent WebUI (excluded from scanning).';
+    siteHintEl.textContent = `${clientWebUi} WebUI (excluded from scanning).`;
     return;
   }
 
@@ -87,7 +96,7 @@ function setCategoryHint(message, isSuccess = false) {
 }
 
 function renderDomainCategory(statusMessage = '') {
-  if (!currentHost || isQbtOrigin()) {
+  if (!currentHost || getMatchingClientWebUi()) {
     domainCategorySection.hidden = true;
     return;
   }
@@ -95,13 +104,13 @@ function renderDomainCategory(statusMessage = '') {
   domainCategorySection.hidden = false;
 
   const match = findMatchingDomainCategory(currentHost, settings);
-  const defaultCategory = (settings?.clients?.qbittorrent?.category || '').trim();
+  const defaultCategory = (settings?.clients?.[settings.activeClient]?.category || '').trim();
 
   categoryDomainInput.value = match ? match.normalizedDomain : currentHost;
   categoryValueInput.value = match ? match.category : '';
   categoryValueInput.placeholder = defaultCategory
     ? `Default: ${defaultCategory}`
-    : 'Category (e.g. audiobooks)';
+    : 'Category / Label (e.g. audiobooks)';
 
   removeCategoryBtn.hidden = !match;
 
@@ -243,6 +252,7 @@ enabledToggle.addEventListener('change', async () => {
 clientSelect.addEventListener('change', async () => {
   settings.activeClient = clientSelect.value;
   settings = await saveSettings(settings);
+  renderDomainCategory();
 });
 
 openOptionsBtn.addEventListener('click', () => {

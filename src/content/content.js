@@ -98,18 +98,35 @@
     }
   }
 
-  function isQbtWebUi(settings) {
-    const rawUrl = settings?.clients?.qbittorrent?.url;
-    if (!rawUrl) return false;
-    try {
-      return new URL(rawUrl.trim()).origin === window.location.origin;
-    } catch {
-      return false;
+  const CLIENT_LABELS = {
+    qbittorrent: 'qBittorrent',
+    transmission: 'Transmission',
+    deluge: 'Deluge',
+    local: 'Local BitTorrent Client'
+  };
+
+  function getClientLabel(clientName) {
+    return CLIENT_LABELS[clientName] || clientName || 'torrent client';
+  }
+
+  function isClientWebUi(settings) {
+    const clients = settings?.clients || {};
+    for (const clientCfg of Object.values(clients)) {
+      const rawUrl = clientCfg?.url;
+      if (!rawUrl) continue;
+      try {
+        if (new URL(rawUrl.trim()).origin === window.location.origin) {
+          return true;
+        }
+      } catch {
+        // ignore invalid URL
+      }
     }
+    return false;
   }
 
   function isActiveForPage(settings) {
-    return Boolean(settings?.enabled) && !isQbtWebUi(settings);
+    return Boolean(settings?.enabled) && !isClientWebUi(settings);
   }
 
   function buildMagnetUri(matchText, trackers) {
@@ -159,7 +176,7 @@
 
     // Unlock audio context during the user click gesture
     getAudioContext();
-    showToast(`Sending to ${currentSettings.activeClient}...`, 'info');
+    showToast(`Sending to ${getClientLabel(currentSettings.activeClient)}...`, 'info');
 
     try {
       const response = await api.runtime.sendMessage({
@@ -219,7 +236,7 @@
       link.dataset.mhlProcessed = 'true';
       link.title = currentSettings?.activeClient === 'local'
         ? 'Open in local BitTorrent client'
-        : `Send to ${currentSettings?.activeClient || 'torrent client'}`;
+        : `Send to ${getClientLabel(currentSettings?.activeClient)}`;
 
       const badge = document.createElement('span');
       badge.className = 'mhl-badge';
@@ -345,7 +362,7 @@
     event.stopPropagation();
 
     getAudioContext();
-    showToast(`Sending .torrent to ${currentSettings.activeClient}...`, 'info');
+    showToast(`Sending .torrent to ${getClientLabel(currentSettings.activeClient)}...`, 'info');
 
     try {
       let response;

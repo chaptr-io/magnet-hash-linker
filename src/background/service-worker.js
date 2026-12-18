@@ -1,21 +1,36 @@
-import { getApi, loadSettings, getCategoryForHost } from '../shared/defaults.js';
+import {
+  getApi,
+  loadSettings,
+  getCategoryForHost,
+  getClientLabel,
+  REMOTE_CLIENTS
+} from '../shared/defaults.js';
 import * as qbittorrent from './clients/qbittorrent.js';
+import * as transmission from './clients/transmission.js';
+import * as deluge from './clients/deluge.js';
 
 const CLIENTS = {
-  qbittorrent
+  qbittorrent,
+  transmission,
+  deluge
 };
 
 const CONTENT_SCRIPT_ID = 'magnet-hash-linker';
 const CONTEXT_MENU_ID = 'mhl-send-link';
 const api = getApi();
 
-function setupContextMenu() {
+async function setupContextMenu() {
   if (!api.contextMenus) return;
   try {
+    const settings = await loadSettings();
+    const title = settings.activeClient === 'local'
+      ? 'Send to Torrent Client'
+      : `Send to ${getClientLabel(settings.activeClient)}`;
+
     api.contextMenus.removeAll(() => {
       api.contextMenus.create({
         id: CONTEXT_MENU_ID,
-        title: 'Send to qBittorrent',
+        title,
         contexts: ['link']
       });
     });
@@ -76,7 +91,7 @@ async function notifyTabToast(tabId, message, toastType = 'info') {
 async function sendTorrentUrlToClient(torrentUrl, hostname, settings) {
   const clientName = settings.activeClient;
   if (clientName === 'local') {
-    throw new Error('Switch active client to qBittorrent to send .torrent files.');
+    throw new Error('Switch active client to a remote client (qBittorrent, Transmission, or Deluge) to send .torrent files.');
   }
 
   const adapter = CLIENTS[clientName];
@@ -136,9 +151,14 @@ async function syncContentScripts() {
       loadSettings()
     ]);
 
-    const qbtOrigins = new Set(getOriginPatterns(settings?.clients?.qbittorrent?.url));
+    const clientOrigins = new Set();
+    for (const clientName of REMOTE_CLIENTS) {
+      for (const pattern of getOriginPatterns(settings?.clients?.[clientName]?.url)) {
+        clientOrigins.add(pattern);
+      }
+    }
     const matches = origins.filter(
-      (origin) => /^(\*|https?):\/\//i.test(origin) && !qbtOrigins.has(origin)
+      (origin) => /^(\*|https?):\/\//i.test(origin) && !clientOrigins.has(origin)
     );
 
     try {
@@ -156,8 +176,8 @@ async function syncContentScripts() {
         runAt: 'document_idle',
         persistAcrossSessions: true
       };
-      if (qbtOrigins.size > 0) {
-        scriptDef.excludeMatches = [...qbtOrigins];
+      if (clientOrigins.size > 0) {
+        scriptDef.excludeMatches = [...clientOrigins];
       }
       await api.scripting.registerContentScripts([scriptDef]);
     }
@@ -184,31 +204,33 @@ api.contextMenus?.onClicked?.addListener(async (info, tab) => {
     ? (() => { try { return new URL(tab.url).hostname; } catch { return ''; } })()
     : '';
 
+  const clientLabel = getClientLabel(settings.activeClient);
+
   if (info.linkUrl.startsWith('magnet:')) {
     if (settings.activeClient === 'local') {
-      await notifyTabToast(tab?.id, 'Active client is set to local — switch to qBittorrent in Settings.', 'error');
+      await notifyTabToast(tab?.id, 'Active client is set to local — switch to a remote client in Settings.', 'error');
       return;
     }
     const adapter = CLIENTS[settings.activeClient];
     if (!adapter) return;
-    await notifyTabToast(tab?.id, `Sending to ${settings.activeClient}...`, 'info');
+    await notifyTabToast(tab?.id, `Sending to ${clientLabel}...`, 'info');
     try {
       const clientConfig = {
         ...settings.clients[settings.activeClient],
         category: getCategoryForHost(hostname, settings)
       };
       const result = await adapter.addMagnet(info.linkUrl, clientConfig, { addPaused: settings.addPaused });
-      await notifyTabToast(tab?.id, result.message || 'Sent to qBittorrent', 'success');
+      await notifyTabToast(tab?.id, result.message || `Sent to ${clientLabel}`, 'success');
     } catch (err) {
       await notifyTabToast(tab?.id, err?.message || 'Failed to send magnet', 'error');
     }
     return;
   }
 
-  await notifyTabToast(tab?.id, `Sending .torrent to ${settings.activeClient}...`, 'info');
+  await notifyTabToast(tab?.id, `Sending .torrent to ${clientLabel}...`, 'info');
   try {
     const result = await sendTorrentUrlToClient(info.linkUrl, hostname, settings);
-    await notifyTabToast(tab?.id, result.message || 'Sent to qBittorrent', 'success');
+    await notifyTabToast(tab?.id, result.message || `Sent to ${clientLabel}`, 'success');
   } catch (err) {
     await notifyTabToast(tab?.id, err?.message || 'Failed to send .torrent', 'error');
   }
@@ -225,6 +247,7 @@ api.permissions?.onRemoved?.addListener(() => {
 api.storage?.onChanged?.addListener((changes, area) => {
   if (area === 'local' && changes.settings) {
     syncContentScripts();
+    setupContextMenu();
   }
 });
 
@@ -278,7 +301,10 @@ async function handleMessage(message, sender) {
     const clientName = settings.activeClient;
 
     if (clientName === 'local') {
-      return { ok: false, error: 'Switch active client to qBittorrent to send .torrent files.' };
+      return {
+        ok: false,
+        error: 'Switch active client to a remote client (qBittorrent, Transmission, or Deluge) to send .torrent files.'
+      };
     }
 
     const adapter = CLIENTS[clientName];
@@ -332,6 +358,9 @@ async function handleMessage(message, sender) {
 }
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  handleMessage(message, sender).then(sendResponse);
+  (async () => {
+    const response = await handleMessage(message, sender);
+    sendResponse(response);
+  })();
   return true; // keep message channel open for async response
 });

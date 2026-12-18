@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Magnet Hash Linker",
   "version": "1.0.0",
-  "description": "Detects magnet infohashes on web pages, turns them into clickable links, and sends them to qBittorrent or your local BitTorrent client.",
+  "description": "Detects magnet infohashes on web pages, turns them into clickable links, and sends them to qBittorrent, Transmission, Deluge, or your local BitTorrent client.",
   "permissions": [
     "storage",
     "activeTab",

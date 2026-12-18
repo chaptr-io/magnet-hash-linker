@@ -39,8 +39,8 @@
             type="text"
             id="categoryValueInput"
             class="input"
-            placeholder="Category (e.g. audiobooks)"
-            aria-label="qBittorrent category"
+            placeholder="Category / Label (e.g. audiobooks)"
+            aria-label="Category or label"
           >
           <button type="submit" id="saveCategoryBtn" class="btn btn-primary">Save</button>
           <button type="button" id="removeCategoryBtn" class="btn btn-danger" title="Remove mapping" hidden>&times;</button>
@@ -53,6 +53,8 @@
       <label class="label" for="clientSelect">Download Client</label>
       <select id="clientSelect" class="select">
         <option value="qbittorrent">qBittorrent (WebUI)</option>
+        <option value="transmission">Transmission (RPC)</option>
+        <option value="deluge">Deluge (Web JSON-RPC)</option>
         <option value="local">Local BitTorrent Client (magnet:)</option>
       </select>
     </section>

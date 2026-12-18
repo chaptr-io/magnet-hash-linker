@@ -34,6 +34,8 @@
           <label for="activeClient">Active Download Client</label>
           <select id="activeClient">
             <option value="qbittorrent">qBittorrent (WebUI API)</option>
+            <option value="transmission">Transmission (RPC API)</option>
+            <option value="deluge">Deluge (Web JSON-RPC API)</option>
             <option value="local">Local BitTorrent Client (magnet: handler)</option>
           </select>
         </div>
@@ -71,9 +73,65 @@
 
       <section class="card">
         <div class="card-header">
+          <h2>Transmission RPC</h2>
+          <button type="button" class="btn btn-secondary test-btn" data-client="transmission">Test Connection</button>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="transmissionUrl">RPC URL</label>
+            <input type="url" id="transmissionUrl" placeholder="http://localhost:9091/transmission/rpc">
+          </div>
+          <div class="field">
+            <label for="transmissionCategory">Default Label (optional)</label>
+            <input type="text" id="transmissionCategory" placeholder="audiobooks">
+          </div>
+          <div class="field">
+            <label for="transmissionUsername">Username (optional)</label>
+            <input type="text" id="transmissionUsername" placeholder="transmission">
+          </div>
+          <div class="field">
+            <label for="transmissionPassword">Password (optional)</label>
+            <input type="password" id="transmissionPassword" placeholder="••••••••">
+          </div>
+        </div>
+        <div class="field">
+          <label for="transmissionSavePath">Download Directory (optional)</label>
+          <input type="text" id="transmissionSavePath" placeholder="/downloads/audiobooks">
+        </div>
+        <div id="testResult-transmission" class="test-result"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Deluge WebUI</h2>
+          <button type="button" class="btn btn-secondary test-btn" data-client="deluge">Test Connection</button>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="delugeUrl">WebUI JSON-RPC URL</label>
+            <input type="url" id="delugeUrl" placeholder="http://localhost:8112/json">
+          </div>
+          <div class="field">
+            <label for="delugeCategory">Default Label (optional, requires Label plugin)</label>
+            <input type="text" id="delugeCategory" placeholder="audiobooks">
+          </div>
+          <div class="field">
+            <label for="delugePassword">WebUI Password</label>
+            <input type="password" id="delugePassword" placeholder="deluge">
+          </div>
+          <div class="field">
+            <label for="delugeSavePath">Download Location (optional)</label>
+            <input type="text" id="delugeSavePath" placeholder="/downloads/audiobooks">
+          </div>
+        </div>
+        <div id="testResult-deluge" class="test-result"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
           <div>
             <h2>Domain Categories</h2>
-            <p class="card-subtitle">Override the default qBittorrent category per domain (matches subdomains and wildcards like <code>audiobookbay.*</code>).</p>
+            <p class="card-subtitle">Override the default category or label per domain (matches subdomains and wildcards like <code>audiobookbay.*</code>).</p>
           </div>
           <button type="button" id="addDomainCategoryBtn" class="btn btn-secondary">+ Add Mapping</button>
         </div>

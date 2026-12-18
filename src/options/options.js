@@ -1,4 +1,10 @@
-import { getApi, loadSettings, saveSettings } from '../shared/defaults.js';
+import {
+  getApi,
+  loadSettings,
+  saveSettings,
+  getClientLabel,
+  REMOTE_CLIENTS
+} from '../shared/defaults.js';
 
 const api = getApi();
 const form = document.getElementById('settingsForm');
@@ -18,6 +24,15 @@ const els = {
   qbtPassword: document.getElementById('qbtPassword'),
   qbtCategory: document.getElementById('qbtCategory'),
   qbtSavePath: document.getElementById('qbtSavePath'),
+  transmissionUrl: document.getElementById('transmissionUrl'),
+  transmissionUsername: document.getElementById('transmissionUsername'),
+  transmissionPassword: document.getElementById('transmissionPassword'),
+  transmissionCategory: document.getElementById('transmissionCategory'),
+  transmissionSavePath: document.getElementById('transmissionSavePath'),
+  delugeUrl: document.getElementById('delugeUrl'),
+  delugePassword: document.getElementById('delugePassword'),
+  delugeCategory: document.getElementById('delugeCategory'),
+  delugeSavePath: document.getElementById('delugeSavePath'),
   trackers: document.getElementById('trackers')
 };
 
@@ -54,7 +69,7 @@ function addMappingRow(domain = '', category = '') {
   const categoryInput = document.createElement('input');
   categoryInput.type = 'text';
   categoryInput.className = 'mapping-category';
-  categoryInput.placeholder = 'qBittorrent category (e.g. movies)';
+  categoryInput.placeholder = 'Category / Label (e.g. movies)';
   categoryInput.value = category;
 
   const removeBtn = document.createElement('button');
@@ -100,6 +115,19 @@ function collectFormSettings() {
         password: els.qbtPassword.value,
         category: els.qbtCategory.value.trim(),
         savePath: els.qbtSavePath.value.trim()
+      },
+      transmission: {
+        url: els.transmissionUrl.value.trim(),
+        username: els.transmissionUsername.value.trim(),
+        password: els.transmissionPassword.value,
+        category: els.transmissionCategory.value.trim(),
+        savePath: els.transmissionSavePath.value.trim()
+      },
+      deluge: {
+        url: els.delugeUrl.value.trim(),
+        password: els.delugePassword.value,
+        category: els.delugeCategory.value.trim(),
+        savePath: els.delugeSavePath.value.trim()
       }
     }
   };
@@ -116,6 +144,17 @@ function populateForm(settings) {
   els.qbtPassword.value = settings.clients.qbittorrent.password;
   els.qbtCategory.value = settings.clients.qbittorrent.category;
   els.qbtSavePath.value = settings.clients.qbittorrent.savePath;
+
+  els.transmissionUrl.value = settings.clients.transmission.url;
+  els.transmissionUsername.value = settings.clients.transmission.username;
+  els.transmissionPassword.value = settings.clients.transmission.password;
+  els.transmissionCategory.value = settings.clients.transmission.category;
+  els.transmissionSavePath.value = settings.clients.transmission.savePath;
+
+  els.delugeUrl.value = settings.clients.deluge.url;
+  els.delugePassword.value = settings.clients.deluge.password;
+  els.delugeCategory.value = settings.clients.deluge.category;
+  els.delugeSavePath.value = settings.clients.deluge.savePath;
 
   els.trackers.value = (settings.trackers || []).join('\n');
 
@@ -193,7 +232,19 @@ async function renderSitePermissions() {
   }
 
   revokeAllPermissionsBtn.hidden = origins.length < 2;
-  const qbtOrigins = new Set(getOriginPatterns(els.qbtUrl.value));
+  const clientOriginBadges = new Map();
+  const clientUrls = {
+    qbittorrent: els.qbtUrl.value,
+    transmission: els.transmissionUrl.value,
+    deluge: els.delugeUrl.value
+  };
+  for (const clientName of REMOTE_CLIENTS) {
+    for (const pattern of getOriginPatterns(clientUrls[clientName])) {
+      const labels = clientOriginBadges.get(pattern) || [];
+      labels.push(getClientLabel(clientName));
+      clientOriginBadges.set(pattern, labels);
+    }
+  }
   const fragment = document.createDocumentFragment();
 
   for (const origin of origins) {
@@ -208,10 +259,11 @@ async function renderSitePermissions() {
     label.textContent = formatOriginLabel(origin);
     info.appendChild(label);
 
-    if (qbtOrigins.has(origin)) {
+    const badges = clientOriginBadges.get(origin) || [];
+    for (const badgeText of badges) {
       const badge = document.createElement('span');
       badge.className = 'permission-badge';
-      badge.textContent = 'qBittorrent';
+      badge.textContent = badgeText;
       info.appendChild(badge);
     }
 
@@ -265,8 +317,8 @@ form.addEventListener('submit', async (event) => {
   const updated = collectFormSettings();
 
   const originsToRequest = [];
-  if (updated.activeClient === 'qbittorrent') {
-    originsToRequest.push(...getOriginPatterns(updated.clients.qbittorrent.url));
+  if (REMOTE_CLIENTS.includes(updated.activeClient)) {
+    originsToRequest.push(...getOriginPatterns(updated.clients[updated.activeClient]?.url));
   }
 
   let permissionGranted = true;
@@ -328,7 +380,10 @@ document.querySelectorAll('.test-btn').forEach((btn) => {
   });
 });
 
-loadSettings().then((settings) => {
+async function init() {
+  const settings = await loadSettings();
   populateForm(settings);
-  renderSitePermissions();
-});
+  await renderSitePermissions();
+}
+
+init();

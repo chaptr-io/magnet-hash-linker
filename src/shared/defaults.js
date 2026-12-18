@@ -6,9 +6,19 @@ export const DEFAULT_TRACKERS = [
   'udp://tracker.moeking.me:6969/announce'
 ];
 
+export const REMOTE_CLIENTS = ['qbittorrent', 'transmission', 'deluge'];
+export const VALID_CLIENTS = [...REMOTE_CLIENTS, 'local'];
+
+export const CLIENT_LABELS = {
+  qbittorrent: 'qBittorrent',
+  transmission: 'Transmission',
+  deluge: 'Deluge',
+  local: 'Local BitTorrent Client'
+};
+
 export const DEFAULT_SETTINGS = {
   enabled: true,
-  activeClient: 'qbittorrent', // 'local' | 'qbittorrent'
+  activeClient: 'qbittorrent', // 'local' | 'qbittorrent' | 'transmission' | 'deluge'
   trackers: DEFAULT_TRACKERS,
   addPaused: false,
   interceptTorrentLinks: true,
@@ -17,6 +27,19 @@ export const DEFAULT_SETTINGS = {
     qbittorrent: {
       url: 'http://localhost:8080',
       username: '',
+      password: '',
+      category: '',
+      savePath: ''
+    },
+    transmission: {
+      url: 'http://localhost:9091/transmission/rpc',
+      username: '',
+      password: '',
+      category: '',
+      savePath: ''
+    },
+    deluge: {
+      url: 'http://localhost:8112/json',
       password: '',
       category: '',
       savePath: ''
@@ -29,10 +52,9 @@ export function getApi() {
 }
 
 export function mergeSettings(stored = {}) {
-  const activeClient =
-    stored.activeClient === 'local' || stored.activeClient === 'qbittorrent'
-      ? stored.activeClient
-      : DEFAULT_SETTINGS.activeClient;
+  const activeClient = VALID_CLIENTS.includes(stored.activeClient)
+    ? stored.activeClient
+    : DEFAULT_SETTINGS.activeClient;
 
   return {
     ...DEFAULT_SETTINGS,
@@ -47,6 +69,14 @@ export function mergeSettings(stored = {}) {
       qbittorrent: {
         ...DEFAULT_SETTINGS.clients.qbittorrent,
         ...(stored.clients?.qbittorrent ?? {})
+      },
+      transmission: {
+        ...DEFAULT_SETTINGS.clients.transmission,
+        ...(stored.clients?.transmission ?? {})
+      },
+      deluge: {
+        ...DEFAULT_SETTINGS.clients.deluge,
+        ...(stored.clients?.deluge ?? {})
       }
     }
   };
@@ -105,7 +135,12 @@ export function findMatchingDomainCategory(hostname, settings) {
   return bestMatch;
 }
 
-export function getCategoryForHost(hostname, settings) {
+export function getClientLabel(clientName) {
+  return CLIENT_LABELS[clientName] || clientName || 'Torrent Client';
+}
+
+export function getCategoryForHost(hostname, settings, clientName = settings?.activeClient) {
   const match = findMatchingDomainCategory(hostname, settings);
-  return match?.category || (settings?.clients?.qbittorrent?.category || '').trim();
+  const defaultCategory = (settings?.clients?.[clientName]?.category || '').trim();
+  return match?.category || defaultCategory;
 }
