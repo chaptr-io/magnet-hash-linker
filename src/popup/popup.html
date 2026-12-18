@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Magnet Hash Linker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>🧲 Magnet Linker</h1>
+      <label class="switch" title="Enable or disable extension">
+        <input type="checkbox" id="enabledToggle">
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="section">
+      <div class="label">Current Site</div>
+      <div class="site-row">
+        <span id="currentDomain" class="domain">—</span>
+        <button id="siteAccessBtn" class="btn btn-secondary" hidden>Grant Access</button>
+      </div>
+      <div id="siteHint" class="hint"></div>
+    </section>
+
+    <section class="section" id="domainCategorySection" hidden>
+      <label class="label" for="categoryValueInput">Domain Category</label>
+      <form id="domainCategoryForm" class="category-form">
+        <input
+          type="text"
+          id="categoryDomainInput"
+          class="input"
+          placeholder="Domain (e.g. audiobookbay.*)"
+          aria-label="Domain or pattern"
+        >
+        <div class="category-row">
+          <input
+            type="text"
+            id="categoryValueInput"
+            class="input"
+            placeholder="Category (e.g. audiobooks)"
+            aria-label="qBittorrent category"
+          >
+          <button type="submit" id="saveCategoryBtn" class="btn btn-primary">Save</button>
+          <button type="button" id="removeCategoryBtn" class="btn btn-danger" title="Remove mapping" hidden>&times;</button>
+        </div>
+      </form>
+      <div id="categoryHint" class="hint"></div>
+    </section>
+
+    <section class="section">
+      <label class="label" for="clientSelect">Download Client</label>
+      <select id="clientSelect" class="select">
+        <option value="qbittorrent">qBittorrent (WebUI)</option>
+        <option value="local">Local BitTorrent Client (magnet:)</option>
+      </select>
+    </section>
+
+    <footer class="footer">
+      <button id="openOptionsBtn" class="btn btn-primary full-width">Settings &amp; Client Setup</button>
+    </footer>
+  </div>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

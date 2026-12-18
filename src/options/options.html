@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Magnet Hash Linker — Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="page">
+    <header class="page-header">
+      <h1>🧲 Magnet Hash Linker Settings</h1>
+      <p>Configure your torrent download client, domain categories, and default trackers.</p>
+    </header>
+
+    <form id="settingsForm" class="card-stack">
+      <section class="card">
+        <h2>General</h2>
+        <div class="field-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="enabled">
+            <span>Enable extension</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="addPaused">
+            <span>Add remote torrents in paused state</span>
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="interceptTorrentLinks">
+            <span>Intercept .torrent links on enabled sites</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label for="activeClient">Active Download Client</label>
+          <select id="activeClient">
+            <option value="qbittorrent">qBittorrent (WebUI API)</option>
+            <option value="local">Local BitTorrent Client (magnet: handler)</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>qBittorrent WebUI</h2>
+          <button type="button" class="btn btn-secondary test-btn" data-client="qbittorrent">Test Connection</button>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="qbtUrl">WebUI URL</label>
+            <input type="url" id="qbtUrl" placeholder="http://localhost:8080">
+          </div>
+          <div class="field">
+            <label for="qbtCategory">Default Category (optional)</label>
+            <input type="text" id="qbtCategory" placeholder="audiobooks">
+          </div>
+          <div class="field">
+            <label for="qbtUsername">Username</label>
+            <input type="text" id="qbtUsername" placeholder="admin">
+          </div>
+          <div class="field">
+            <label for="qbtPassword">Password</label>
+            <input type="password" id="qbtPassword" placeholder="••••••••">
+          </div>
+        </div>
+        <div class="field">
+          <label for="qbtSavePath">Save Path (optional)</label>
+          <input type="text" id="qbtSavePath" placeholder="/downloads/audiobooks">
+        </div>
+        <div id="testResult-qbittorrent" class="test-result"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Domain Categories</h2>
+            <p class="card-subtitle">Override the default qBittorrent category per domain (matches subdomains and wildcards like <code>audiobookbay.*</code>).</p>
+          </div>
+          <button type="button" id="addDomainCategoryBtn" class="btn btn-secondary">+ Add Mapping</button>
+        </div>
+        <div id="domainCategoriesList" class="mapping-list"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2>Site Permissions</h2>
+            <p class="card-subtitle">Sites this extension currently has browser permission to access. Revoking removes active access immediately (Chrome may still list previously approved sites under <code>chrome://extensions</code>).</p>
+          </div>
+          <button type="button" id="revokeAllPermissionsBtn" class="btn btn-remove" hidden>Revoke All</button>
+        </div>
+        <div id="sitePermissionsList" class="permission-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>Trackers</h2>
+        <div class="field">
+          <label for="trackers">Default Trackers appended to infohashes (one per line)</label>
+          <textarea id="trackers" rows="5"></textarea>
+        </div>
+      </section>
+
+      <div class="actions">
+        <button type="submit" class="btn btn-primary">Save Settings</button>
+        <span id="saveStatus" class="save-status"></span>
+      </div>
+    </form>
+  </main>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>

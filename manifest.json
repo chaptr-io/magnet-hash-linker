@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Magnet Hash Linker",
+  "version": "1.0.0",
+  "description": "Detects magnet infohashes on web pages, turns them into clickable links, and sends them to qBittorrent or your local BitTorrent client.",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "declarativeNetRequest",
+    "scripting",
+    "contextMenus"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/options/options.html",
+    "open_in_tab": true
+  },
+  "background": {
+    "service_worker": "src/background/service-worker.js",
+    "type": "module"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "magnet-hash-linker@local",
+      "strict_min_version": "121.0"
+    }
+  }
+}

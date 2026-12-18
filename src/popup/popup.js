@@ -1,0 +1,252 @@
+import {
+  getApi,
+  loadSettings,
+  saveSettings,
+  findMatchingDomainCategory
+} from '../shared/defaults.js';
+
+const api = getApi();
+
+const enabledToggle = document.getElementById('enabledToggle');
+const currentDomainEl = document.getElementById('currentDomain');
+const siteAccessBtn = document.getElementById('siteAccessBtn');
+const siteHintEl = document.getElementById('siteHint');
+const domainCategorySection = document.getElementById('domainCategorySection');
+const domainCategoryForm = document.getElementById('domainCategoryForm');
+const categoryDomainInput = document.getElementById('categoryDomainInput');
+const categoryValueInput = document.getElementById('categoryValueInput');
+const removeCategoryBtn = document.getElementById('removeCategoryBtn');
+const categoryHintEl = document.getElementById('categoryHint');
+const clientSelect = document.getElementById('clientSelect');
+const openOptionsBtn = document.getElementById('openOptionsBtn');
+
+let settings = null;
+let currentTabId = null;
+let currentHost = '';
+let currentOriginPattern = '';
+let hasSitePermission = false;
+let categoryStatusTimer = null;
+
+async function refreshSitePermission() {
+  if (!currentOriginPattern || !api.permissions) {
+    hasSitePermission = false;
+    return;
+  }
+  try {
+    hasSitePermission = await api.permissions.contains({
+      origins: [currentOriginPattern]
+    });
+  } catch {
+    hasSitePermission = false;
+  }
+}
+
+function isQbtOrigin() {
+  const rawUrl = settings?.clients?.qbittorrent?.url;
+  if (!rawUrl || !currentOriginPattern) return false;
+  try {
+    return `${new URL(rawUrl.trim()).origin}/*` === currentOriginPattern;
+  } catch {
+    return false;
+  }
+}
+
+function renderSiteState() {
+  if (!currentHost) {
+    currentDomainEl.textContent = 'Unavailable';
+    siteAccessBtn.hidden = true;
+    siteHintEl.textContent = 'Not a web page';
+    return;
+  }
+
+  currentDomainEl.textContent = currentHost;
+
+  if (isQbtOrigin()) {
+    siteAccessBtn.hidden = true;
+    siteHintEl.textContent = 'qBittorrent WebUI (excluded from scanning).';
+    return;
+  }
+
+  siteAccessBtn.hidden = false;
+
+  if (!hasSitePermission) {
+    siteAccessBtn.textContent = 'Grant Access';
+    siteHintEl.textContent = 'No browser permission for this site yet.';
+    return;
+  }
+
+  siteAccessBtn.textContent = 'Revoke';
+  siteHintEl.textContent = settings.enabled
+    ? 'Active on this site.'
+    : 'Permission granted (extension is disabled).';
+}
+
+function setCategoryHint(message, isSuccess = false) {
+  categoryHintEl.textContent = message;
+  categoryHintEl.classList.toggle('is-success', isSuccess);
+}
+
+function renderDomainCategory(statusMessage = '') {
+  if (!currentHost || isQbtOrigin()) {
+    domainCategorySection.hidden = true;
+    return;
+  }
+
+  domainCategorySection.hidden = false;
+
+  const match = findMatchingDomainCategory(currentHost, settings);
+  const defaultCategory = (settings?.clients?.qbittorrent?.category || '').trim();
+
+  categoryDomainInput.value = match ? match.normalizedDomain : currentHost;
+  categoryValueInput.value = match ? match.category : '';
+  categoryValueInput.placeholder = defaultCategory
+    ? `Default: ${defaultCategory}`
+    : 'Category (e.g. audiobooks)';
+
+  removeCategoryBtn.hidden = !match;
+
+  if (categoryStatusTimer) {
+    clearTimeout(categoryStatusTimer);
+    categoryStatusTimer = null;
+  }
+
+  if (statusMessage) {
+    setCategoryHint(statusMessage, true);
+    categoryStatusTimer = setTimeout(() => {
+      renderDomainCategory();
+    }, 2000);
+    return;
+  }
+
+  if (match) {
+    setCategoryHint(
+      match.normalizedDomain === currentHost
+        ? `Mapped to "${match.category}".`
+        : `Matched by ${match.normalizedDomain} → "${match.category}".`
+    );
+  } else if (defaultCategory) {
+    setCategoryHint(`Using default category: "${defaultCategory}".`);
+  } else {
+    setCategoryHint('No category set for this domain.');
+  }
+}
+
+async function init() {
+  settings = await loadSettings();
+  enabledToggle.checked = settings.enabled;
+  clientSelect.value = settings.activeClient;
+
+  try {
+    const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+    if (tab?.url && /^https?:\/\//i.test(tab.url)) {
+      const parsed = new URL(tab.url);
+      currentTabId = tab.id;
+      currentHost = parsed.hostname.toLowerCase();
+      currentOriginPattern = `${parsed.origin}/*`;
+    }
+  } catch {
+    currentTabId = null;
+    currentHost = '';
+    currentOriginPattern = '';
+  }
+
+  await refreshSitePermission();
+  renderSiteState();
+  renderDomainCategory();
+}
+
+siteAccessBtn.addEventListener('click', async () => {
+  if (!currentOriginPattern || !api.permissions) return;
+
+  if (!hasSitePermission) {
+    const granted = await api.permissions.request({
+      origins: [currentOriginPattern]
+    });
+    if (!granted) return;
+
+    // Inject immediately into the active tab so no reload is needed
+    if (currentTabId != null && api.scripting) {
+      try {
+        await api.scripting.insertCSS({
+          target: { tabId: currentTabId },
+          files: ['src/content/content.css']
+        });
+        await api.scripting.executeScript({
+          target: { tabId: currentTabId },
+          files: ['src/content/content.js']
+        });
+      } catch {
+        // Ignore injection errors on restricted pages
+      }
+    }
+  } else {
+    await api.permissions.remove({
+      origins: [currentOriginPattern]
+    });
+  }
+
+  await refreshSitePermission();
+  renderSiteState();
+});
+
+domainCategoryForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const domain = categoryDomainInput.value.trim().toLowerCase();
+  const category = categoryValueInput.value.trim();
+
+  if (!domain) {
+    setCategoryHint('Enter a domain or wildcard pattern.');
+    return;
+  }
+
+  const nextMappings = { ...(settings.domainCategories || {}) };
+  if (!category) {
+    if (Object.prototype.hasOwnProperty.call(nextMappings, domain)) {
+      delete nextMappings[domain];
+      settings.domainCategories = nextMappings;
+      settings = await saveSettings(settings);
+      renderDomainCategory('Mapping removed.');
+    } else {
+      setCategoryHint('Enter a category name to save.');
+    }
+    return;
+  }
+
+  nextMappings[domain] = category;
+  settings.domainCategories = nextMappings;
+  settings = await saveSettings(settings);
+  renderDomainCategory(`Saved: ${domain} → ${category}`);
+});
+
+removeCategoryBtn.addEventListener('click', async () => {
+  const domain = categoryDomainInput.value.trim().toLowerCase();
+  const match = findMatchingDomainCategory(currentHost, settings);
+  const keyToDelete = Object.prototype.hasOwnProperty.call(settings.domainCategories || {}, domain)
+    ? domain
+    : match?.domain;
+
+  if (!keyToDelete) return;
+
+  const nextMappings = { ...(settings.domainCategories || {}) };
+  delete nextMappings[keyToDelete];
+  settings.domainCategories = nextMappings;
+  settings = await saveSettings(settings);
+  renderDomainCategory('Mapping removed.');
+});
+
+enabledToggle.addEventListener('change', async () => {
+  settings.enabled = enabledToggle.checked;
+  settings = await saveSettings(settings);
+  renderSiteState();
+});
+
+clientSelect.addEventListener('change', async () => {
+  settings.activeClient = clientSelect.value;
+  settings = await saveSettings(settings);
+});
+
+openOptionsBtn.addEventListener('click', () => {
+  api.runtime.openOptionsPage();
+});
+
+init();
