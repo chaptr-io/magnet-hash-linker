@@ -3,6 +3,7 @@ import {
   loadSettings,
   saveSettings,
   getClientLabel,
+  getOriginPatterns,
   REMOTE_CLIENTS
 } from '../shared/defaults.js';
 
@@ -69,7 +70,7 @@ function addMappingRow(domain = '', category = '') {
   const domainInput = document.createElement('input');
   domainInput.type = 'text';
   domainInput.className = 'mapping-domain';
-  domainInput.placeholder = 'Domain (e.g. audiobookbay.*)';
+  domainInput.placeholder = 'Domain (e.g. *.example.com)';
   domainInput.value = domain;
 
   const categoryInput = document.createElement('input');
@@ -176,27 +177,22 @@ addDomainCategoryBtn.addEventListener('click', () => {
   addMappingRow();
 });
 
-function getOriginPatterns(rawUrl) {
-  try {
-    const parsed = new URL((rawUrl || '').trim());
-    if (parsed.protocol === 'https:') {
-      return [`https://${parsed.host}/*`];
-    }
-    if (parsed.protocol === 'http:') {
-      // Also request https in case http redirects to https
-      return [`http://${parsed.host}/*`, `https://${parsed.host}/*`];
-    }
-  } catch {
-    // invalid URL
-  }
-  return [];
-}
-
 async function ensureOriginPermission(origins) {
   const unique = [...new Set(origins.filter(Boolean))];
   if (unique.length === 0 || !api.permissions) return true;
-  // Call permissions.request directly in the user gesture; Chrome returns true immediately if already granted
+  // Call permissions.request directly in the user gesture; browsers return true immediately if already granted
   return api.permissions.request({ origins: unique });
+}
+
+function isRemoteHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL((rawUrl || '').trim());
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
 }
 
 function formatOriginLabel(originPattern) {
@@ -318,6 +314,26 @@ if (api.permissions?.onRemoved) {
   });
 }
 
+let saveStatusTimer = null;
+let isSavingForm = false;
+
+if (api.storage?.onChanged) {
+  api.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.settings && !isSavingForm) {
+      const next = changes.settings.newValue;
+      if (next) {
+        els.enabled.checked = Boolean(next.enabled);
+        if (next.activeClient) els.activeClient.value = next.activeClient;
+        domainCategoriesList.innerHTML = '';
+        for (const [domain, category] of Object.entries(next.domainCategories || {})) {
+          addMappingRow(domain, category);
+        }
+        updateEmptyState();
+      }
+    }
+  });
+}
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const updated = collectFormSettings();
@@ -336,14 +352,32 @@ form.addEventListener('submit', async (event) => {
     }
   }
 
-  await saveSettings(updated);
+  isSavingForm = true;
+  try {
+    await saveSettings(updated);
+  } finally {
+    isSavingForm = false;
+  }
   await renderSitePermissions();
-  saveStatus.textContent = permissionGranted
-    ? 'Saved!'
-    : 'Saved (host permission was not granted)';
-  setTimeout(() => {
+
+  const activeClientCfg = updated.clients[updated.activeClient];
+  const usesPlainHttp = REMOTE_CLIENTS.includes(updated.activeClient) &&
+    isRemoteHttpUrl(activeClientCfg?.url) &&
+    Boolean(activeClientCfg?.password);
+
+  if (!permissionGranted) {
+    saveStatus.textContent = 'Saved (host permission was not granted)';
+  } else if (usesPlainHttp) {
+    saveStatus.textContent = 'Saved! (Note: credentials are sent over unencrypted HTTP)';
+  } else {
+    saveStatus.textContent = 'Saved!';
+  }
+
+  if (saveStatusTimer) clearTimeout(saveStatusTimer);
+  saveStatusTimer = setTimeout(() => {
     saveStatus.textContent = '';
-  }, 3000);
+    saveStatusTimer = null;
+  }, 4000);
 });
 
 document.querySelectorAll('.test-btn').forEach((btn) => {
@@ -352,6 +386,7 @@ document.querySelectorAll('.test-btn').forEach((btn) => {
     const resultEl = document.getElementById(`testResult-${clientName}`);
     const settings = collectFormSettings();
 
+    btn.disabled = true;
     resultEl.className = 'test-result';
     resultEl.textContent = 'Testing connection...';
 
@@ -382,6 +417,8 @@ document.querySelectorAll('.test-btn').forEach((btn) => {
     } catch (err) {
       resultEl.className = 'test-result err';
       resultEl.textContent = `✗ ${err?.message || 'Extension error'}`;
+    } finally {
+      btn.disabled = false;
     }
   });
 });

@@ -1,26 +1,25 @@
-import { getApi } from '../../shared/defaults.js';
+import {
+  getApi,
+  validateHttpUrl,
+  fetchWithTimeout,
+  bytesToBase64
+} from '../../shared/defaults.js';
 
 const SESSION_KEY_PREFIX = 'transmission_session_id:';
 
-function normalizeRpcUrl(rawUrl) {
-  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
-
-  try {
-    const parsed = new URL(trimmed);
-    const path = parsed.pathname.replace(/\/+$/, '');
-    if (!path) {
-      parsed.pathname = '/transmission/rpc';
-      return parsed.toString();
-    }
-    if (path.endsWith('/transmission')) {
-      parsed.pathname = `${path}/rpc`;
-      return parsed.toString();
-    }
-    return trimmed;
-  } catch {
-    return trimmed;
+export function normalizeRpcUrl(rawUrl) {
+  const trimmed = validateHttpUrl(rawUrl, 'Transmission RPC URL');
+  const parsed = new URL(trimmed);
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (!path) {
+    parsed.pathname = '/transmission/rpc';
+    return parsed.toString();
   }
+  if (path.endsWith('/transmission')) {
+    parsed.pathname = `${path}/rpc`;
+    return parsed.toString();
+  }
+  return trimmed;
 }
 
 function encodeBasicAuth(username, password) {
@@ -31,24 +30,6 @@ function encodeBasicAuth(username, password) {
     binary += String.fromCharCode(bytes[i]);
   }
   return `Basic ${btoa(binary)}`;
-}
-
-async function bytesToBase64(fileBytes) {
-  let bytes;
-  if (fileBytes instanceof Uint8Array) {
-    bytes = fileBytes;
-  } else if (fileBytes instanceof Blob) {
-    bytes = new Uint8Array(await fileBytes.arrayBuffer());
-  } else {
-    bytes = new Uint8Array(fileBytes);
-  }
-
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
 }
 
 async function getStoredSessionId(rpcUrl) {
@@ -75,9 +56,6 @@ async function setStoredSessionId(rpcUrl, sessionId) {
 
 async function rpcCall(config, method, args = {}) {
   const rpcUrl = normalizeRpcUrl(config.url);
-  if (!rpcUrl) {
-    throw new Error('Transmission RPC URL is not configured.');
-  }
 
   const baseHeaders = {
     'Content-Type': 'application/json'
@@ -96,7 +74,7 @@ async function rpcCall(config, method, args = {}) {
       headers['X-Transmission-Session-Id'] = sessionId;
     }
 
-    const res = await fetch(rpcUrl, {
+    const res = await fetchWithTimeout(rpcUrl, {
       method: 'POST',
       headers,
       body

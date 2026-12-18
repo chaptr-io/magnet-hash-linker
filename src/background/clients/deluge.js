@@ -1,40 +1,24 @@
-function normalizeRpcUrl(rawUrl) {
-  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
-  if (!trimmed) return '';
+import {
+  validateHttpUrl,
+  fetchWithTimeout,
+  bytesToBase64
+} from '../../shared/defaults.js';
 
-  try {
-    const parsed = new URL(trimmed);
-    const path = parsed.pathname.replace(/\/+$/, '');
-    if (!path.endsWith('/json')) {
-      parsed.pathname = `${path}/json`;
-      return parsed.toString();
-    }
-    return trimmed;
-  } catch {
-    return trimmed;
-  }
-}
+let nextRpcId = 1;
 
-async function bytesToBase64(fileBytes) {
-  let bytes;
-  if (fileBytes instanceof Uint8Array) {
-    bytes = fileBytes;
-  } else if (fileBytes instanceof Blob) {
-    bytes = new Uint8Array(await fileBytes.arrayBuffer());
-  } else {
-    bytes = new Uint8Array(fileBytes);
+export function normalizeRpcUrl(rawUrl) {
+  const trimmed = validateHttpUrl(rawUrl, 'Deluge WebUI URL');
+  const parsed = new URL(trimmed);
+  const path = parsed.pathname.replace(/\/+$/, '');
+  if (!path.endsWith('/json')) {
+    parsed.pathname = `${path}/json`;
+    return parsed.toString();
   }
-
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
+  return trimmed;
 }
 
 async function rpcCall(rpcUrl, method, params = []) {
-  const res = await fetch(rpcUrl, {
+  const res = await fetchWithTimeout(rpcUrl, {
     method: 'POST',
     credentials: 'include',
     headers: {
@@ -42,7 +26,7 @@ async function rpcCall(rpcUrl, method, params = []) {
       Accept: 'application/json'
     },
     body: JSON.stringify({
-      id: Date.now() % 1000000,
+      id: nextRpcId++,
       method,
       params
     })
@@ -72,9 +56,6 @@ async function rpcCall(rpcUrl, method, params = []) {
 
 async function ensureAuthenticatedAndConnected(config) {
   const rpcUrl = normalizeRpcUrl(config.url);
-  if (!rpcUrl) {
-    throw new Error('Deluge WebUI URL is not configured.');
-  }
 
   const isSessionValid = await rpcCall(rpcUrl, 'auth.check_session', []);
   if (!isSessionValid) {
@@ -159,7 +140,7 @@ export async function addMagnet(magnetUri, config, { addPaused = false } = {}) {
   }
 
   if (!torrentId) {
-    return { message: 'Torrent already exists in Deluge' };
+    throw new Error('Deluge did not add the torrent (invalid link or already in session).');
   }
 
   await applyLabelIfConfigured(rpcUrl, torrentId, config.category);
@@ -186,7 +167,7 @@ export async function addTorrentFile(fileBytes, filename, config, { addPaused = 
   }
 
   if (!torrentId) {
-    return { message: 'Torrent already exists in Deluge' };
+    throw new Error('Deluge did not add the torrent (invalid file or already in session).');
   }
 
   await applyLabelIfConfigured(rpcUrl, torrentId, config.category);

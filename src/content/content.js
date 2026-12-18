@@ -12,18 +12,62 @@
     'udp://tracker.moeking.me:6969/announce'
   ];
 
+  const DEFAULT_SETTINGS = {
+    enabled: true,
+    activeClient: 'qbittorrent',
+    trackers: DEFAULT_TRACKERS,
+    interceptTorrentLinks: true,
+    clients: {}
+  };
+
+  const MAX_TORRENT_BYTES = 10 * 1024 * 1024; // 10 MiB
+  const FETCH_TIMEOUT_MS = 15000;
+  const DOM_BATCH_SIZE = 25;
+
   const SKIP_TAGS = new Set([
     'A', 'BUTTON', 'SCRIPT', 'STYLE', 'NOSCRIPT',
     'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'SVG', 'CANVAS'
   ]);
 
-  // Matches either a plain-text magnet URI or a standalone 40-char hex SHA-1 infohash
-  const HASH_REGEX = /(magnet:\?xt=urn:btih:[a-zA-Z0-9]{32,40}[^\s"'<>]*)|(?<![a-fA-F0-9])([a-fA-F0-9]{40})(?![a-fA-F0-9])/gi;
+  // Matches plain-text magnet URIs (BTv1 btih or BTv2 btmh) or standalone 40-char hex SHA-1 infohashes
+  const HASH_REGEX = /(magnet:\?xt=urn:(?:btih:[a-zA-Z0-9]{32,40}|btmh:1220[a-fA-F0-9]{64})[^\s"'<>]*)|(?<![a-fA-F0-9])([a-fA-F0-9]{40})(?![a-fA-F0-9])/gi;
 
-  let currentSettings = null;
+  const CLIENT_LABELS = {
+    qbittorrent: 'qBittorrent',
+    transmission: 'Transmission',
+    deluge: 'Deluge',
+    local: 'Local BitTorrent Client'
+  };
+
+  let currentSettings = { ...DEFAULT_SETTINGS };
+  let pageRevoked = false;
   let observer = null;
   let toastTimer = null;
   let audioCtx = null;
+  let pendingRoots = new Set();
+  let mutationFlushScheduled = false;
+
+  function mergeSettings(raw) {
+    if (!raw || typeof raw !== 'object') {
+      return { ...DEFAULT_SETTINGS };
+    }
+    return {
+      ...DEFAULT_SETTINGS,
+      ...raw,
+      trackers: Array.isArray(raw.trackers) ? raw.trackers : DEFAULT_TRACKERS,
+      clients: raw.clients && typeof raw.clients === 'object' ? raw.clients : {}
+    };
+  }
+
+  function isPrimaryUnmodifiedClick(event) {
+    return (
+      event.button === 0 &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey
+    );
+  }
 
   function getAudioContext() {
     try {
@@ -98,15 +142,14 @@
     }
   }
 
-  const CLIENT_LABELS = {
-    qbittorrent: 'qBittorrent',
-    transmission: 'Transmission',
-    deluge: 'Deluge',
-    local: 'Local BitTorrent Client'
-  };
-
   function getClientLabel(clientName) {
     return CLIENT_LABELS[clientName] || clientName || 'torrent client';
+  }
+
+  function getLinkTitle(settings) {
+    return settings?.activeClient === 'local'
+      ? 'Open in local BitTorrent client'
+      : `Send to ${getClientLabel(settings?.activeClient)}`;
   }
 
   function isClientWebUi(settings) {
@@ -126,7 +169,12 @@
   }
 
   function isActiveForPage(settings) {
-    return Boolean(settings?.enabled) && !isClientWebUi(settings);
+    return !pageRevoked && Boolean(settings?.enabled) && !isClientWebUi(settings);
+  }
+
+  function trimTrailingPunctuation(matchText) {
+    if (!/^magnet:\?/i.test(matchText)) return matchText;
+    return matchText.replace(/[.,;:!?)\]]+$/, '');
   }
 
   function buildMagnetUri(matchText, trackers) {
@@ -148,11 +196,22 @@
     return `magnet:?xt=urn:btih:${trimmed.toLowerCase()}${query ? `&${query}` : ''}`;
   }
 
+  function refreshExistingLinks() {
+    const title = getLinkTitle(currentSettings);
+    const trackers = currentSettings?.trackers ?? DEFAULT_TRACKERS;
+    document.querySelectorAll('a.mhl-magnet-link[data-mhl-raw]').forEach((link) => {
+      link.title = title;
+      link.href = buildMagnetUri(link.dataset.mhlRaw, trackers);
+    });
+  }
+
   function showToast(message, type = 'info') {
     let el = document.getElementById('mhl-toast');
     if (!el) {
       el = document.createElement('div');
       el.id = 'mhl-toast';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
       document.documentElement.appendChild(el);
     }
 
@@ -166,7 +225,8 @@
   }
 
   async function handleMagnetClick(event, magnetUri) {
-    if (!currentSettings || currentSettings.activeClient === 'local') {
+    if (!isPrimaryUnmodifiedClick(event)) return;
+    if (!isActiveForPage(currentSettings) || currentSettings.activeClient === 'local') {
       // Let the browser open the magnet: URI in the OS-registered local client
       return;
     }
@@ -210,6 +270,7 @@
   }
 
   function linkifyTextNode(textNode) {
+    if (!textNode.isConnected || !textNode.parentNode) return;
     const text = textNode.nodeValue;
     if (!text || text.length < 40) return;
 
@@ -222,32 +283,34 @@
     let match;
 
     while ((match = HASH_REGEX.exec(text)) !== null) {
-      const fullMatch = match[0];
+      const rawMatch = trimTrailingPunctuation(match[0]);
       const start = match.index;
 
       if (start > lastIndex) {
         fragment.appendChild(document.createTextNode(text.slice(lastIndex, start)));
       }
 
-      const magnetUri = buildMagnetUri(fullMatch, currentSettings?.trackers ?? DEFAULT_TRACKERS);
+      const magnetUri = buildMagnetUri(rawMatch, currentSettings?.trackers ?? DEFAULT_TRACKERS);
       const link = document.createElement('a');
       link.href = magnetUri;
       link.className = 'mhl-magnet-link';
       link.dataset.mhlProcessed = 'true';
-      link.title = currentSettings?.activeClient === 'local'
-        ? 'Open in local BitTorrent client'
-        : `Send to ${getClientLabel(currentSettings?.activeClient)}`;
+      link.dataset.mhlRaw = rawMatch;
+      link.title = getLinkTitle(currentSettings);
 
       const badge = document.createElement('span');
       badge.className = 'mhl-badge';
       badge.textContent = '🧲';
       link.appendChild(badge);
-      link.appendChild(document.createTextNode(fullMatch));
+      link.appendChild(document.createTextNode(rawMatch));
 
-      link.addEventListener('click', (e) => handleMagnetClick(e, magnetUri));
+      link.addEventListener('click', (e) => {
+        const currentUri = buildMagnetUri(rawMatch, currentSettings?.trackers ?? DEFAULT_TRACKERS);
+        handleMagnetClick(e, currentUri);
+      });
       fragment.appendChild(link);
 
-      lastIndex = start + fullMatch.length;
+      lastIndex = start + rawMatch.length;
     }
 
     if (lastIndex < text.length) {
@@ -257,8 +320,8 @@
     textNode.parentNode.replaceChild(fragment, textNode);
   }
 
-  function scanRoot(root) {
-    if (!root) return;
+  async function scanRoot(root) {
+    if (!root || !isActiveForPage(currentSettings)) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (!node.nodeValue || node.nodeValue.length < 40) {
@@ -277,9 +340,39 @@
       nodes.push(current);
     }
 
-    for (const node of nodes) {
-      linkifyTextNode(node);
+    for (let i = 0; i < nodes.length; i += DOM_BATCH_SIZE) {
+      const batch = nodes.slice(i, i + DOM_BATCH_SIZE);
+      if (i === 0) {
+        for (const node of batch) linkifyTextNode(node);
+      } else {
+        await new Promise((resolve) => requestAnimationFrame(() => {
+          if (isActiveForPage(currentSettings)) {
+            for (const node of batch) linkifyTextNode(node);
+          }
+          resolve();
+        }));
+      }
     }
+  }
+
+  function scheduleMutationFlush() {
+    if (mutationFlushScheduled) return;
+    mutationFlushScheduled = true;
+    requestAnimationFrame(() => {
+      mutationFlushScheduled = false;
+      const roots = [...pendingRoots];
+      pendingRoots.clear();
+      if (!isActiveForPage(currentSettings)) return;
+
+      for (const node of roots) {
+        if (!node.isConnected) continue;
+        if (node.nodeType === Node.TEXT_NODE) {
+          if (!shouldSkipNode(node)) linkifyTextNode(node);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          scanRoot(node);
+        }
+      }
+    });
   }
 
   function startObserver() {
@@ -288,12 +381,15 @@
       for (const mutation of mutations) {
         for (const added of mutation.addedNodes) {
           if (added.nodeType === Node.TEXT_NODE) {
-            if (!shouldSkipNode(added)) linkifyTextNode(added);
+            if (!shouldSkipNode(added)) pendingRoots.add(added);
           } else if (added.nodeType === Node.ELEMENT_NODE) {
-            if (added.id === 'mhl-toast') continue;
-            scanRoot(added);
+            if (added.id === 'mhl-toast' || added.dataset?.mhlProcessed === 'true') continue;
+            pendingRoots.add(added);
           }
         }
+      }
+      if (pendingRoots.size > 0) {
+        scheduleMutationFlush();
       }
     });
 
@@ -308,6 +404,7 @@
       observer.disconnect();
       observer = null;
     }
+    pendingRoots.clear();
   }
 
   function isTorrentLink(href) {
@@ -319,6 +416,10 @@
     } catch {
       return false;
     }
+  }
+
+  function isLikelyBencodedTorrent(bytes) {
+    return bytes.byteLength >= 2 && bytes[0] === 0x64 && bytes[bytes.byteLength - 1] === 0x65;
   }
 
   function arrayBufferToBase64(buffer) {
@@ -353,8 +454,19 @@
     return 'download.torrent';
   }
 
+  async function fetchWithTimeout(url, options = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function handleTorrentClick(event, torrentUrl) {
-    if (!currentSettings || currentSettings.activeClient === 'local') {
+    if (!isPrimaryUnmodifiedClick(event)) return;
+    if (!isActiveForPage(currentSettings) || currentSettings.activeClient === 'local') {
       return;
     }
 
@@ -367,13 +479,20 @@
     try {
       let response;
       try {
-        const res = await fetch(torrentUrl, { credentials: 'include' });
+        const res = await fetchWithTimeout(torrentUrl, { credentials: 'include' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('text/html')) {
-          throw new Error('Link returned an HTML page instead of a .torrent file');
+          throw new Error('Link returned an HTML page instead of a .torrent file.');
         }
         const buffer = await res.arrayBuffer();
+        if (buffer.byteLength > MAX_TORRENT_BYTES) {
+          throw new Error('File exceeds the 10 MB .torrent size limit.');
+        }
+        const bytes = new Uint8Array(buffer);
+        if (!isLikelyBencodedTorrent(bytes)) {
+          throw new Error('Link did not return a valid .torrent file.');
+        }
         const dataBase64 = arrayBufferToBase64(buffer);
         const filename = extractFilename(res, torrentUrl);
         response = await api.runtime.sendMessage({
@@ -383,8 +502,15 @@
           torrentUrl,
           hostname: window.location.hostname
         });
-      } catch {
-        // Cross-origin or fetch error: let service worker fetch or forward URL to qBittorrent
+      } catch (fetchErr) {
+        if (
+          fetchErr?.message?.includes('HTML page') ||
+          fetchErr?.message?.includes('size limit') ||
+          fetchErr?.message?.includes('valid .torrent')
+        ) {
+          throw fetchErr;
+        }
+        // Cross-origin or fetch error: let service worker fetch or forward URL to the remote client
         response = await api.runtime.sendMessage({
           type: 'SEND_TORRENT_URL',
           torrentUrl,
@@ -407,6 +533,7 @@
 
   // Also intercept existing magnet: and .torrent links on active pages when using a remote client
   document.addEventListener('click', (event) => {
+    if (!isPrimaryUnmodifiedClick(event)) return;
     if (!isActiveForPage(currentSettings)) return;
     if (currentSettings.activeClient === 'local') return;
 
@@ -414,7 +541,7 @@
     if (!anchor || anchor.dataset.mhlProcessed === 'true') return;
 
     const href = anchor.href;
-    if (href.startsWith('magnet:')) {
+    if (/^magnet:\?/i.test(href)) {
       handleMagnetClick(event, href);
       return;
     }
@@ -430,16 +557,21 @@
         playSound(message.toastType);
       }
       showToast(message.message, message.toastType || 'info');
+    } else if (message?.type === 'DEACTIVATE') {
+      pageRevoked = true;
+      stopObserver();
+    } else if (message?.type === 'REACTIVATE') {
+      pageRevoked = false;
+      if (isActiveForPage(currentSettings)) {
+        scanRoot(document.body);
+        startObserver();
+      }
     }
   });
 
   async function init() {
     const data = await api.storage.local.get('settings');
-    currentSettings = data?.settings ?? {
-      enabled: true,
-      activeClient: 'qbittorrent',
-      trackers: DEFAULT_TRACKERS
-    };
+    currentSettings = mergeSettings(data?.settings);
 
     if (isActiveForPage(currentSettings)) {
       scanRoot(document.body);
@@ -451,7 +583,8 @@
 
   api.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.settings) {
-      currentSettings = changes.settings.newValue;
+      currentSettings = mergeSettings(changes.settings.newValue);
+      refreshExistingLinks();
       if (isActiveForPage(currentSettings)) {
         scanRoot(document.body);
         startObserver();

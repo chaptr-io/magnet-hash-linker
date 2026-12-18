@@ -4,6 +4,7 @@ import {
   saveSettings,
   findMatchingDomainCategory,
   getClientLabel,
+  getOriginPattern,
   REMOTE_CLIENTS
 } from '../shared/defaults.js';
 
@@ -30,6 +31,7 @@ const openOptionsBtn = document.getElementById('openOptionsBtn');
 let settings = null;
 let currentTabId = null;
 let currentHost = '';
+let currentOrigin = '';
 let currentOriginPattern = '';
 let hasSitePermission = false;
 let categoryStatusTimer = null;
@@ -49,12 +51,12 @@ async function refreshSitePermission() {
 }
 
 function getMatchingClientWebUi() {
-  if (!currentOriginPattern) return '';
+  if (!currentOrigin) return '';
   for (const clientName of REMOTE_CLIENTS) {
     const rawUrl = settings?.clients?.[clientName]?.url;
     if (!rawUrl) continue;
     try {
-      if (`${new URL(rawUrl.trim()).origin}/*` === currentOriginPattern) {
+      if (new URL(rawUrl.trim()).origin === currentOrigin) {
         return getClientLabel(clientName);
       }
     } catch {
@@ -156,11 +158,13 @@ async function init() {
       const parsed = new URL(tab.url);
       currentTabId = tab.id;
       currentHost = parsed.hostname.toLowerCase();
-      currentOriginPattern = `${parsed.origin}/*`;
+      currentOrigin = parsed.origin;
+      currentOriginPattern = getOriginPattern(tab.url);
     }
   } catch {
     currentTabId = null;
     currentHost = '';
+    currentOrigin = '';
     currentOriginPattern = '';
   }
 
@@ -179,24 +183,38 @@ siteAccessBtn.addEventListener('click', async () => {
     if (!granted) return;
 
     // Inject immediately into the active tab so no reload is needed
-    if (currentTabId != null && api.scripting) {
+    if (currentTabId != null) {
+      if (api.scripting) {
+        try {
+          await api.scripting.insertCSS({
+            target: { tabId: currentTabId },
+            files: ['src/content/content.css']
+          });
+          await api.scripting.executeScript({
+            target: { tabId: currentTabId },
+            files: ['src/content/content.js']
+          });
+        } catch {
+          // Ignore injection errors on restricted pages
+        }
+      }
       try {
-        await api.scripting.insertCSS({
-          target: { tabId: currentTabId },
-          files: ['src/content/content.css']
-        });
-        await api.scripting.executeScript({
-          target: { tabId: currentTabId },
-          files: ['src/content/content.js']
-        });
+        await api.tabs.sendMessage(currentTabId, { type: 'REACTIVATE' });
       } catch {
-        // Ignore injection errors on restricted pages
+        // Ignore if not previously injected
       }
     }
   } else {
     await api.permissions.remove({
       origins: [currentOriginPattern]
     });
+    if (currentTabId != null && api.tabs?.sendMessage) {
+      try {
+        await api.tabs.sendMessage(currentTabId, { type: 'DEACTIVATE' });
+      } catch {
+        // Ignore if content script is not present
+      }
+    }
   }
 
   await refreshSitePermission();

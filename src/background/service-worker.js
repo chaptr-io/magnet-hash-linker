@@ -3,7 +3,12 @@ import {
   loadSettings,
   getCategoryForHost,
   getClientLabel,
-  REMOTE_CLIENTS
+  getOriginPatterns,
+  extractFilenameFromDisposition,
+  extractFilenameFromUrl,
+  fetchWithTimeout,
+  REMOTE_CLIENTS,
+  MAX_TORRENT_BYTES
 } from '../shared/defaults.js';
 import * as qbittorrent from './clients/qbittorrent.js';
 import * as transmission from './clients/transmission.js';
@@ -19,24 +24,62 @@ const CONTENT_SCRIPT_ID = 'magnet-hash-linker';
 const CONTEXT_MENU_ID = 'mhl-send-link';
 const api = getApi();
 
-async function setupContextMenu() {
-  if (!api.contextMenus) return;
-  try {
-    const settings = await loadSettings();
-    const title = settings.activeClient === 'local'
-      ? 'Send to Torrent Client'
-      : `Send to ${getClientLabel(settings.activeClient)}`;
+let contextMenuQueue = Promise.resolve();
+let contentScriptQueue = Promise.resolve();
 
-    api.contextMenus.removeAll(() => {
-      api.contextMenus.create({
-        id: CONTEXT_MENU_ID,
-        title,
-        contexts: ['link']
-      });
-    });
-  } catch (err) {
-    console.warn('[Magnet Hash Linker] Failed to register context menu:', err);
+function isExtensionPageSender(sender) {
+  if (sender?.tab) return false;
+  try {
+    const extOrigin = api.runtime.getURL('');
+    return typeof sender?.url === 'string' && sender.url.startsWith(extOrigin);
+  } catch {
+    return false;
   }
+}
+
+function isLikelyBencodedTorrent(bytes) {
+  // Valid .torrent files are bencoded dictionaries: start with 'd' (0x64) and end with 'e' (0x65)
+  return bytes.byteLength >= 2 && bytes[0] === 0x64 && bytes[bytes.byteLength - 1] === 0x65;
+}
+
+function isHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL((rawUrl || '').trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function setupContextMenu() {
+  if (!api.contextMenus) return Promise.resolve();
+  contextMenuQueue = contextMenuQueue.then(async () => {
+    try {
+      const settings = await loadSettings();
+      const title = settings.activeClient === 'local'
+        ? 'Send to Torrent Client'
+        : `Send to ${getClientLabel(settings.activeClient)}`;
+
+      await api.contextMenus.removeAll();
+      await new Promise((resolve) => {
+        api.contextMenus.create(
+          {
+            id: CONTEXT_MENU_ID,
+            title,
+            contexts: ['link']
+          },
+          () => {
+            // Consume lastError in Chrome if any
+            void api.runtime?.lastError;
+            resolve();
+          }
+        );
+      });
+    } catch (err) {
+      console.warn('[Magnet Hash Linker] Failed to register context menu:', err);
+    }
+  });
+  return contextMenuQueue;
 }
 
 function base64ToUint8Array(base64) {
@@ -48,47 +91,94 @@ function base64ToUint8Array(base64) {
   return bytes;
 }
 
-function extractFilenameFromUrl(rawUrl) {
+async function flashBadge(toastType) {
+  if (!api.action?.setBadgeText) return;
+  if (toastType !== 'success' && toastType !== 'error') return;
   try {
-    const pathname = new URL(rawUrl).pathname;
-    const base = decodeURIComponent(pathname.split('/').pop() || '');
-    if (base && base.toLowerCase().endsWith('.torrent')) {
-      return base;
-    }
+    const text = toastType === 'success' ? 'OK' : 'ERR';
+    const color = toastType === 'success' ? '#15803d' : '#b91c1c';
+    await api.action.setBadgeBackgroundColor({ color });
+    await api.action.setBadgeText({ text });
+    setTimeout(() => {
+      api.action.setBadgeText({ text: '' }).catch(() => {});
+    }, 2500);
   } catch {
-    // ignore
+    // Ignore badge errors
   }
-  return 'download.torrent';
 }
 
-function extractFilenameFromDisposition(header) {
-  if (!header) return '';
-  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
-  if (utf8Match) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim());
-    } catch {
-      // fall through
-    }
+async function injectFallbackToast(tabId, message, toastType) {
+  if (!tabId || !api.scripting?.executeScript) return false;
+  try {
+    await api.scripting.executeScript({
+      target: { tabId },
+      args: [message, toastType],
+      func: (msg, type) => {
+        let el = document.getElementById('mhl-toast');
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'mhl-toast';
+          el.setAttribute('role', 'status');
+          el.setAttribute('aria-live', 'polite');
+          document.documentElement.appendChild(el);
+        }
+        const bg = type === 'success' ? '#15803d' : type === 'error' ? '#b91c1c' : '#1e293b';
+        Object.assign(el.style, {
+          position: 'fixed',
+          right: '20px',
+          bottom: '20px',
+          zIndex: '2147483647',
+          maxWidth: '360px',
+          padding: '10px 14px',
+          borderRadius: '8px',
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          fontSize: '13px',
+          fontWeight: '500',
+          color: '#f8fafc',
+          background: bg,
+          boxShadow: '0 10px 25px rgba(0, 0, 0, 0.25)',
+          opacity: '1',
+          pointerEvents: 'none',
+          transition: 'opacity 0.2s ease'
+        });
+        el.textContent = msg;
+        clearTimeout(el.__mhlTimer);
+        el.__mhlTimer = setTimeout(() => {
+          el.style.opacity = '0';
+        }, 3500);
+      }
+    });
+    return true;
+  } catch {
+    return false;
   }
-  const match = header.match(/filename\s*=\s*"?([^";\r\n]+)"?/i);
-  return match ? match[1].trim() : '';
 }
 
 async function notifyTabToast(tabId, message, toastType = 'info') {
-  if (!tabId || !api.tabs?.sendMessage) return;
-  try {
-    await api.tabs.sendMessage(tabId, {
-      type: 'SHOW_TOAST',
-      message,
-      toastType
-    });
-  } catch {
-    // Content script may not be injected on this tab
+  if (tabId && api.tabs?.sendMessage) {
+    try {
+      await api.tabs.sendMessage(tabId, {
+        type: 'SHOW_TOAST',
+        message,
+        toastType
+      });
+      return;
+    } catch {
+      // Content script is not injected on this tab; fall back below
+    }
+  }
+
+  const shown = await injectFallbackToast(tabId, message, toastType);
+  if (!shown) {
+    await flashBadge(toastType);
   }
 }
 
 async function sendTorrentUrlToClient(torrentUrl, hostname, settings) {
+  if (!isHttpUrl(torrentUrl)) {
+    throw new Error('Only http:// and https:// torrent links are supported.');
+  }
+
   const clientName = settings.activeClient;
   if (clientName === 'local') {
     throw new Error('Switch active client to a remote client (qBittorrent, Transmission, or Deluge) to send .torrent files.');
@@ -105,85 +195,98 @@ async function sendTorrentUrlToClient(torrentUrl, hostname, settings) {
   };
 
   // Try fetching with browser cookies first (supports private trackers)
+  let fetchError = null;
   try {
-    const res = await fetch(torrentUrl, { credentials: 'include' });
+    const res = await fetchWithTimeout(torrentUrl, { credentials: 'include' });
     if (res.ok) {
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.includes('text/html')) {
-        const buffer = await res.arrayBuffer();
-        if (buffer.byteLength > 0) {
-          const dispName = extractFilenameFromDisposition(res.headers.get('content-disposition'));
-          const filename = dispName || extractFilenameFromUrl(torrentUrl);
-          return await adapter.addTorrentFile(
-            new Uint8Array(buffer),
-            filename,
-            clientConfig,
-            { addPaused: settings.addPaused }
-          );
-        }
+      if (contentType.includes('text/html')) {
+        throw new Error('Link returned an HTML page instead of a .torrent file.');
       }
+      const buffer = await res.arrayBuffer();
+      if (buffer.byteLength > MAX_TORRENT_BYTES) {
+        throw new Error('File exceeds the 10 MB .torrent size limit.');
+      }
+      const bytes = new Uint8Array(buffer);
+      if (!isLikelyBencodedTorrent(bytes)) {
+        throw new Error('Link did not return a valid .torrent file.');
+      }
+      const dispName = extractFilenameFromDisposition(res.headers.get('content-disposition'));
+      const filename = dispName || extractFilenameFromUrl(torrentUrl);
+      return await adapter.addTorrentFile(
+        bytes,
+        filename,
+        clientConfig,
+        { addPaused: settings.addPaused }
+      );
     }
-  } catch {
-    // Fall back to letting qBittorrent download the URL directly
+    fetchError = new Error(`Failed to download .torrent (HTTP ${res.status})`);
+  } catch (err) {
+    // Re-throw validation errors so we don't forward HTML/non-torrent URLs to the client
+    if (
+      err?.message?.includes('HTML page') ||
+      err?.message?.includes('size limit') ||
+      err?.message?.includes('valid .torrent')
+    ) {
+      throw err;
+    }
+    fetchError = err;
+  }
+
+  // Only fall back to letting the remote client download the URL directly if it looks like a .torrent URL
+  const looksLikeTorrentUrl = new URL(torrentUrl).pathname.toLowerCase().endsWith('.torrent');
+  if (!looksLikeTorrentUrl) {
+    throw fetchError || new Error('Could not fetch .torrent file from link.');
   }
 
   return await adapter.addMagnet(torrentUrl, clientConfig, { addPaused: settings.addPaused });
 }
 
-function getOriginPatterns(rawUrl) {
-  try {
-    const parsed = new URL((rawUrl || '').trim());
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return [`http://${parsed.host}/*`, `https://${parsed.host}/*`];
-    }
-  } catch {
-    // invalid URL
-  }
-  return [];
-}
+function syncContentScripts() {
+  if (!api.scripting || !api.permissions) return Promise.resolve();
 
-async function syncContentScripts() {
-  if (!api.scripting || !api.permissions) return;
-
-  try {
-    const [{ origins = [] }, settings] = await Promise.all([
-      api.permissions.getAll(),
-      loadSettings()
-    ]);
-
-    const clientOrigins = new Set();
-    for (const clientName of REMOTE_CLIENTS) {
-      for (const pattern of getOriginPatterns(settings?.clients?.[clientName]?.url)) {
-        clientOrigins.add(pattern);
-      }
-    }
-    const matches = origins.filter(
-      (origin) => /^(\*|https?):\/\//i.test(origin) && !clientOrigins.has(origin)
-    );
-
+  contentScriptQueue = contentScriptQueue.then(async () => {
     try {
-      await api.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
-    } catch {
-      // Ignore if not yet registered
-    }
+      const [{ origins = [] }, settings] = await Promise.all([
+        api.permissions.getAll(),
+        loadSettings()
+      ]);
 
-    if (matches.length > 0) {
-      const scriptDef = {
-        id: CONTENT_SCRIPT_ID,
-        matches,
-        js: ['src/content/content.js'],
-        css: ['src/content/content.css'],
-        runAt: 'document_idle',
-        persistAcrossSessions: true
-      };
-      if (clientOrigins.size > 0) {
-        scriptDef.excludeMatches = [...clientOrigins];
+      const clientOrigins = new Set();
+      for (const clientName of REMOTE_CLIENTS) {
+        for (const pattern of getOriginPatterns(settings?.clients?.[clientName]?.url)) {
+          clientOrigins.add(pattern);
+        }
       }
-      await api.scripting.registerContentScripts([scriptDef]);
+      const matches = origins.filter(
+        (origin) => /^(\*|https?):\/\//i.test(origin) && !clientOrigins.has(origin)
+      );
+
+      try {
+        await api.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+      } catch {
+        // Ignore if not yet registered
+      }
+
+      if (matches.length > 0) {
+        const scriptDef = {
+          id: CONTENT_SCRIPT_ID,
+          matches,
+          js: ['src/content/content.js'],
+          css: ['src/content/content.css'],
+          runAt: 'document_idle',
+          persistAcrossSessions: true
+        };
+        if (clientOrigins.size > 0) {
+          scriptDef.excludeMatches = [...clientOrigins];
+        }
+        await api.scripting.registerContentScripts([scriptDef]);
+      }
+    } catch (err) {
+      console.warn('[Magnet Hash Linker] Failed to sync content scripts:', err);
     }
-  } catch (err) {
-    console.warn('[Magnet Hash Linker] Failed to sync content scripts:', err);
-  }
+  });
+  return contentScriptQueue;
 }
 
 api.runtime.onInstalled?.addListener(() => {
@@ -206,7 +309,7 @@ api.contextMenus?.onClicked?.addListener(async (info, tab) => {
 
   const clientLabel = getClientLabel(settings.activeClient);
 
-  if (info.linkUrl.startsWith('magnet:')) {
+  if (/^magnet:\?/i.test(info.linkUrl)) {
     if (settings.activeClient === 'local') {
       await notifyTabToast(tab?.id, 'Active client is set to local — switch to a remote client in Settings.', 'error');
       return;
@@ -267,6 +370,10 @@ async function handleMessage(message, sender) {
   if (!message || !message.type) return;
 
   if (message.type === 'SEND_MAGNET') {
+    if (typeof message.magnetUri !== 'string' || !/^magnet:\?/i.test(message.magnetUri.trim())) {
+      return { ok: false, error: 'Invalid magnet URI.' };
+    }
+
     const settings = await loadSettings();
     const clientName = settings.activeClient;
 
@@ -286,7 +393,7 @@ async function handleMessage(message, sender) {
         category: getCategoryForHost(hostname, settings)
       };
       const result = await adapter.addMagnet(
-        message.magnetUri,
+        message.magnetUri.trim(),
         clientConfig,
         { addPaused: settings.addPaused }
       );
@@ -297,6 +404,10 @@ async function handleMessage(message, sender) {
   }
 
   if (message.type === 'SEND_TORRENT_FILE') {
+    if (typeof message.dataBase64 !== 'string' || message.dataBase64.length === 0) {
+      return { ok: false, error: 'Missing .torrent file data.' };
+    }
+
     const settings = await loadSettings();
     const clientName = settings.activeClient;
 
@@ -319,6 +430,12 @@ async function handleMessage(message, sender) {
         category: getCategoryForHost(hostname, settings)
       };
       const bytes = base64ToUint8Array(message.dataBase64);
+      if (bytes.byteLength > MAX_TORRENT_BYTES) {
+        return { ok: false, error: 'File exceeds the 10 MB .torrent size limit.' };
+      }
+      if (!isLikelyBencodedTorrent(bytes)) {
+        return { ok: false, error: 'Downloaded file is not a valid .torrent file.' };
+      }
       const result = await adapter.addTorrentFile(
         bytes,
         message.filename || extractFilenameFromUrl(message.torrentUrl),
@@ -343,6 +460,10 @@ async function handleMessage(message, sender) {
   }
 
   if (message.type === 'TEST_CLIENT') {
+    if (!isExtensionPageSender(sender)) {
+      return { ok: false, error: 'Unauthorized request sender.' };
+    }
+
     const adapter = CLIENTS[message.clientName];
     if (!adapter) {
       return { ok: false, error: `Unknown client: ${message.clientName}` };
@@ -359,8 +480,12 @@ async function handleMessage(message, sender) {
 
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
-    const response = await handleMessage(message, sender);
-    sendResponse(response);
+    try {
+      const response = await handleMessage(message, sender);
+      sendResponse(response);
+    } catch (err) {
+      sendResponse({ ok: false, error: err?.message || String(err) });
+    }
   })();
   return true; // keep message channel open for async response
 });

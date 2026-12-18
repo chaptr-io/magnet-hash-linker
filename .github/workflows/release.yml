@@ -15,6 +15,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Validate manifest and JS syntax
+        run: |
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            if (m.manifest_version !== 3) throw new Error("manifest_version must be 3");
+            if (m.description.length > 132) throw new Error("description exceeds 132 chars");
+            const files = [
+              ...Object.values(m.icons || {}),
+              m.action?.default_popup,
+              m.options_ui?.page,
+              m.background?.service_worker,
+              ...(m.background?.scripts || [])
+            ].filter(Boolean);
+            for (const f of files) {
+              if (!fs.existsSync(f)) throw new Error(`Missing manifest file: ${f}`);
+            }
+          '
+          for f in $(find src -name '*.js' | sort); do
+            node --check "$f"
+          done
+
+      - name: Run unit tests
+        run: node --test tests/*.test.mjs
+
       - name: Read version from manifest.json
         id: meta
         run: |

@@ -47,8 +47,106 @@ export const DEFAULT_SETTINGS = {
   }
 };
 
+export const DEFAULT_FETCH_TIMEOUT_MS = 15000;
+export const MAX_TORRENT_BYTES = 10 * 1024 * 1024; // 10 MiB
+
 export function getApi() {
   return globalThis.browser ?? globalThis.chrome;
+}
+
+export function getOriginPattern(rawUrl) {
+  try {
+    const parsed = new URL((rawUrl || '').trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      // Omit port for cross-browser match pattern compatibility (Firefox forbids ports)
+      return `${parsed.protocol}//${parsed.hostname}/*`;
+    }
+  } catch {
+    // invalid URL
+  }
+  return '';
+}
+
+export function getOriginPatterns(rawUrl) {
+  const pattern = getOriginPattern(rawUrl);
+  return pattern ? [pattern] : [];
+}
+
+export function validateHttpUrl(rawUrl, label = 'URL') {
+  const trimmed = (rawUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    throw new Error(`${label} is not configured.`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`${label} is not a valid URL.`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${label} must start with http:// or https://.`);
+  }
+  return trimmed;
+}
+
+export async function fetchWithTimeout(url, options = {}, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function bytesToBase64(fileBytes) {
+  let bytes;
+  if (fileBytes instanceof Uint8Array) {
+    bytes = fileBytes;
+  } else if (fileBytes instanceof Blob) {
+    bytes = new Uint8Array(await fileBytes.arrayBuffer());
+  } else {
+    bytes = new Uint8Array(fileBytes);
+  }
+
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function extractFilenameFromDisposition(header) {
+  if (!header) return '';
+  const utf8Match = header.match(/filename\*\s*=\s*UTF-8''([^;\r\n]+)/i);
+  if (utf8Match) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // fall through
+    }
+  }
+  const match = header.match(/filename\s*=\s*"?([^";\r\n]+)"?/i);
+  return match ? match[1].trim() : '';
+}
+
+export function extractFilenameFromUrl(rawUrl) {
+  try {
+    const pathname = new URL(rawUrl).pathname;
+    const base = decodeURIComponent(pathname.split('/').pop() || '');
+    if (base && base.toLowerCase().endsWith('.torrent')) {
+      return base;
+    }
+  } catch {
+    // ignore
+  }
+  return 'download.torrent';
 }
 
 export function mergeSettings(stored = {}) {

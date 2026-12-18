@@ -1,18 +1,57 @@
-const QBT_DNR_RULE_ID = 1001;
+import {
+  getApi,
+  validateHttpUrl,
+  fetchWithTimeout
+} from '../../shared/defaults.js';
 
-function normalizeBaseUrl(url) {
-  return (url || '').trim().replace(/\/+$/, '');
+const QBT_DNR_RULE_ID = 1001;
+const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+export function base32ToHex(base32) {
+  const clean = (base32 || '').trim().toUpperCase().replace(/=+$/, '');
+  if (!/^[A-Z2-7]{32}$/.test(clean)) return '';
+
+  let bits = 0;
+  let value = 0;
+  let hex = '';
+
+  for (const ch of clean) {
+    value = (value << 5) | BASE32_ALPHABET.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      hex += ((value >>> bits) & 0xff).toString(16).padStart(2, '0');
+    }
+  }
+
+  return hex.length === 40 ? hex : '';
 }
 
 async function ensureCsrfHeaderRule(baseUrl) {
-  const dnr = globalThis.chrome?.declarativeNetRequest;
+  const api = getApi();
+  const dnr = api?.declarativeNetRequest;
   if (!dnr?.updateSessionRules) return;
 
-  let host;
+  let parsed;
   try {
-    host = new URL(baseUrl).host;
+    parsed = new URL(baseUrl);
   } catch {
     return;
+  }
+
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  const condition = {
+    urlFilter: `||${parsed.host}${basePath}/api/v2/*`,
+    resourceTypes: ['xmlhttprequest']
+  };
+
+  try {
+    const extHost = api?.runtime?.getURL ? new URL(api.runtime.getURL('')).hostname : '';
+    if (extHost) {
+      condition.initiatorDomains = [extHost];
+    }
+  } catch {
+    // Fall back without initiatorDomains if runtime.getURL is unavailable
   }
 
   await dnr.updateSessionRules({
@@ -28,9 +67,7 @@ async function ensureCsrfHeaderRule(baseUrl) {
             { header: 'Referer', operation: 'remove' }
           ]
         },
-        condition: {
-          urlFilter: `||${host}/api/v2/*`
-        }
+        condition
       }
     ]
   });
@@ -41,7 +78,7 @@ async function login(baseUrl, username, password) {
   if (!username && !password) return;
 
   const body = new URLSearchParams({ username: username || '', password: password || '' });
-  const res = await fetch(`${baseUrl}/api/v2/auth/login`, {
+  const res = await fetchWithTimeout(`${baseUrl}/api/v2/auth/login`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -58,16 +95,21 @@ async function login(baseUrl, username, password) {
   }
 }
 
-function parseMagnetInfo(magnetUri) {
+export function parseMagnetInfo(magnetUri) {
   try {
     const url = new URL(magnetUri);
     const xtValues = url.searchParams.getAll('xt');
     let hash = '';
     for (const xt of xtValues) {
-      const match = xt.match(/^urn:btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})$/i);
-      if (match) {
-        hash = match[1].toLowerCase();
+      const hexMatch = xt.match(/^urn:btih:([a-fA-F0-9]{40})$/i);
+      if (hexMatch) {
+        hash = hexMatch[1].toLowerCase();
         break;
+      }
+      const b32Match = xt.match(/^urn:btih:([a-zA-Z2-7]{32})$/i);
+      if (b32Match) {
+        hash = base32ToHex(b32Match[1]);
+        if (hash) break;
       }
     }
     const trackers = [...new Set(url.searchParams.getAll('tr').map((t) => t.trim()).filter(Boolean))];
@@ -86,7 +128,7 @@ async function mergeTrackers(baseUrl, magnetUri) {
     urls: trackers.join('\n')
   });
 
-  const res = await fetch(`${baseUrl}/api/v2/torrents/addTrackers`, {
+  const res = await fetchWithTimeout(`${baseUrl}/api/v2/torrents/addTrackers`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -131,19 +173,26 @@ async function handleAddResponse(res, { onConflict } = {}) {
   return { message: 'Sent to qBittorrent' };
 }
 
+function appendCommonFormFields(form, config, addPaused) {
+  if (config.category) form.append('category', config.category.trim());
+  if (config.savePath) form.append('savepath', config.savePath.trim());
+  if (addPaused) {
+    // qBittorrent v4 uses "paused"; v5+ renamed it to "stopped"
+    form.append('paused', 'true');
+    form.append('stopped', 'true');
+  }
+}
+
 export async function addMagnet(magnetUri, config, { addPaused = false } = {}) {
-  const baseUrl = normalizeBaseUrl(config.url);
-  if (!baseUrl) throw new Error('qBittorrent URL is not configured.');
+  const baseUrl = validateHttpUrl(config.url, 'qBittorrent URL');
 
   await login(baseUrl, config.username, config.password);
 
   const form = new FormData();
   form.append('urls', magnetUri);
-  if (config.category) form.append('category', config.category.trim());
-  if (config.savePath) form.append('savepath', config.savePath.trim());
-  if (addPaused) form.append('paused', 'true');
+  appendCommonFormFields(form, config, addPaused);
 
-  const res = await fetch(`${baseUrl}/api/v2/torrents/add`, {
+  const res = await fetchWithTimeout(`${baseUrl}/api/v2/torrents/add`, {
     method: 'POST',
     credentials: 'include',
     body: form
@@ -162,8 +211,7 @@ export async function addMagnet(magnetUri, config, { addPaused = false } = {}) {
 }
 
 export async function addTorrentFile(fileBytes, filename, config, { addPaused = false } = {}) {
-  const baseUrl = normalizeBaseUrl(config.url);
-  if (!baseUrl) throw new Error('qBittorrent URL is not configured.');
+  const baseUrl = validateHttpUrl(config.url, 'qBittorrent URL');
 
   await login(baseUrl, config.username, config.password);
 
@@ -173,11 +221,9 @@ export async function addTorrentFile(fileBytes, filename, config, { addPaused = 
 
   const form = new FormData();
   form.append('torrents', blob, filename || 'download.torrent');
-  if (config.category) form.append('category', config.category.trim());
-  if (config.savePath) form.append('savepath', config.savePath.trim());
-  if (addPaused) form.append('paused', 'true');
+  appendCommonFormFields(form, config, addPaused);
 
-  const res = await fetch(`${baseUrl}/api/v2/torrents/add`, {
+  const res = await fetchWithTimeout(`${baseUrl}/api/v2/torrents/add`, {
     method: 'POST',
     credentials: 'include',
     body: form
@@ -187,12 +233,11 @@ export async function addTorrentFile(fileBytes, filename, config, { addPaused = 
 }
 
 export async function testConnection(config) {
-  const baseUrl = normalizeBaseUrl(config.url);
-  if (!baseUrl) throw new Error('qBittorrent URL is not configured.');
+  const baseUrl = validateHttpUrl(config.url, 'qBittorrent URL');
 
   await login(baseUrl, config.username, config.password);
 
-  const res = await fetch(`${baseUrl}/api/v2/app/version`, {
+  const res = await fetchWithTimeout(`${baseUrl}/api/v2/app/version`, {
     method: 'GET',
     credentials: 'include'
   });
