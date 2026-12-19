@@ -33,7 +33,7 @@ Support & Source Code:
 https://github.com/chaptr-io/magnet-hash-linker/issues
 
 **Category** [REQUIRED]
-Productivity
+Tools (under Productivity)
 
 **Single Purpose** [REQUIRED]
 Detects BitTorrent infohashes and magnet/.torrent links on user-approved web pages and sends them to the user's configured torrent client.
@@ -63,7 +63,7 @@ English
 | `activeTab` | permissions | Reads the active tab's hostname when the user opens the toolbar popup (to display site access status and domain category controls) or clicks the right-click context menu (to apply domain categories and show confirmation feedback). |
 | `scripting` | permissions | Registers and injects the infohash-linking script only on websites the user explicitly approves, and displays confirmation toast feedback after right-click context menu actions. |
 | `contextMenus` | permissions | Adds a "Send to [Client]" item to the link right-click menu so users can send magnet and .torrent links to their configured torrent client from any page. |
-| `declarativeNetRequest` | permissions | Removes browser `Origin` and `Referer` headers strictly on extension-initiated API requests to the user's configured qBittorrent WebUI so authenticated requests succeed without weakening CSRF protection for normal browser tabs. |
+| `declarativeNetRequestWithHostAccess` | permissions | Removes browser `Origin` and `Referer` headers strictly on extension-initiated API requests to the user's configured qBittorrent WebUI (for which the user has granted host access) so authenticated requests succeed without weakening CSRF protection for normal browser tabs. |
 | `http://*/*`, `https://*/*` | optional_host_permissions | Requested dynamically on a per-site basis only when the user explicitly clicks "Grant Access" for a website or saves/tests a remote torrent client URL. Never granted automatically for all sites. |
 
 ## Privacy & Data Use
@@ -117,7 +117,8 @@ https://github.com/chaptr-io/magnet-hash-linker
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 1.0.4 | 2026-12-18 | Patch version bump. | Draft |
+| 1.0.5 | 2026-12-19 | Fix Test Connection sender validation for options tab; switch to `declarativeNetRequestWithHostAccess`. | Draft |
+| 1.0.4 | 2026-12-18 | Patch version bump. | Published |
 | 1.0.3 | 2026-12-18 | Firefox MV3 compatibility fixes; qBittorrent v5 `stopped` support and scoped DNR rules; hardened context menu & toast feedback; content script performance and UX fixes. | Published |
 | 1.0.2 | 2026-12-18 | Display extension version in popup and settings UI. | Published |
 | 1.0.1 | 2026-12-18 | Shortened manifest description for Chrome Web Store. | Published |

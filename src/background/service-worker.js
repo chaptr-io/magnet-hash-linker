@@ -28,7 +28,9 @@ let contextMenuQueue = Promise.resolve();
 let contentScriptQueue = Promise.resolve();
 
 function isExtensionPageSender(sender) {
-  if (sender?.tab) return false;
+  if (sender?.id && api.runtime?.id && sender.id !== api.runtime.id) {
+    return false;
+  }
   try {
     const extOrigin = api.runtime.getURL('');
     return typeof sender?.url === 'string' && sender.url.startsWith(extOrigin);

@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Magnet Hash Linker",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Auto-link BitTorrent infohashes on web pages and send them to qBittorrent, Transmission, Deluge, or your local client.",
   "permissions": [
     "storage",
     "activeTab",
-    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
     "scripting",
     "contextMenus"
   ],
@@ -33,9 +33,6 @@
   },
   "background": {
     "service_worker": "src/background/service-worker.js",
-    "scripts": [
-      "src/background/service-worker.js"
-    ],
     "type": "module"
   },
   "browser_specific_settings": {
