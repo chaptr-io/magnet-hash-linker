@@ -117,7 +117,7 @@ function renderDomainCategory(statusMessage = '') {
   categoryValueInput.value = match ? match.category : '';
   categoryValueInput.placeholder = defaultCategory
     ? `Default: ${defaultCategory}`
-    : 'Category / Label (e.g. audiobooks)';
+    : 'Category / Label (e.g. linux-isos)';
 
   removeCategoryBtn.hidden = !match;
 

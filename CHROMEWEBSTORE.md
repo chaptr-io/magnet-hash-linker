@@ -117,6 +117,7 @@ https://github.com/chaptr-io/magnet-hash-linker
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
+| 1.0.6 | 2026-12-19 | Replace `audiobooks` placeholder examples with `linux-isos` in popup and options UI. | Draft |
 | 1.0.5 | 2026-12-19 | Fix Test Connection sender validation for options tab; switch to `declarativeNetRequestWithHostAccess`. | Draft |
 | 1.0.4 | 2026-12-18 | Patch version bump. | Published |
 | 1.0.3 | 2026-12-18 | Firefox MV3 compatibility fixes; qBittorrent v5 `stopped` support and scoped DNR rules; hardened context menu & toast feedback; content script performance and UX fixes. | Published |
