@@ -341,8 +341,57 @@ api.contextMenus?.onClicked?.addListener(async (info, tab) => {
   }
 });
 
-api.permissions?.onAdded?.addListener(() => {
+async function injectIntoMatchingTabs(addedOrigins = []) {
+  if (!api.scripting || !api.tabs?.query || !Array.isArray(addedOrigins) || addedOrigins.length === 0) {
+    return;
+  }
+  try {
+    const settings = await loadSettings();
+    if (!settings.enabled) return;
+
+    const clientOrigins = new Set();
+    for (const clientName of REMOTE_CLIENTS) {
+      for (const pattern of getOriginPatterns(settings?.clients?.[clientName]?.url)) {
+        clientOrigins.add(pattern);
+      }
+    }
+    const targetOrigins = addedOrigins.filter(
+      (origin) => /^(\*|https?):\/\//i.test(origin) && !clientOrigins.has(origin)
+    );
+    if (targetOrigins.length === 0) return;
+
+    const tabs = await api.tabs.query({ url: targetOrigins });
+    for (const tab of tabs) {
+      if (tab?.id == null) continue;
+      const tabOrigins = tab.url ? getOriginPatterns(tab.url) : [];
+      if (tabOrigins.some((origin) => clientOrigins.has(origin))) continue;
+
+      try {
+        await api.scripting.insertCSS({
+          target: { tabId: tab.id },
+          files: ['src/content/content.css']
+        });
+        await api.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ['src/content/content.js']
+        });
+      } catch {
+        // Ignore injection errors on restricted pages
+      }
+      try {
+        await api.tabs.sendMessage(tab.id, { type: 'REACTIVATE' });
+      } catch {
+        // Ignore if not previously injected
+      }
+    }
+  } catch {
+    // Ignore tab query / injection errors
+  }
+}
+
+api.permissions?.onAdded?.addListener((permissions) => {
   syncContentScripts();
+  injectIntoMatchingTabs(permissions?.origins);
 });
 
 api.permissions?.onRemoved?.addListener(() => {

@@ -174,13 +174,29 @@ async function init() {
 }
 
 siteAccessBtn.addEventListener('click', async () => {
-  if (!currentOriginPattern || !api.permissions) return;
+  if (!currentOriginPattern || !api.permissions) {
+    siteHintEl.textContent = 'Browser permissions API is unavailable here. Try Settings → Site Permissions.';
+    return;
+  }
 
   if (!hasSitePermission) {
-    const granted = await api.permissions.request({
-      origins: [currentOriginPattern]
-    });
-    if (!granted) return;
+    siteAccessBtn.disabled = true;
+    siteHintEl.textContent = 'Requesting permission… (close popup if prompt is hidden)';
+    let granted = false;
+    try {
+      granted = await api.permissions.request({
+        origins: [currentOriginPattern]
+      });
+    } catch {
+      siteHintEl.textContent = 'Permission prompt failed in popup. Try Settings → Site Permissions.';
+      return;
+    } finally {
+      siteAccessBtn.disabled = false;
+    }
+    if (!granted) {
+      siteHintEl.textContent = 'Permission not granted. Try Settings → Site Permissions or brave://extensions.';
+      return;
+    }
 
     // Inject immediately into the active tab so no reload is needed
     if (currentTabId != null) {
@@ -205,9 +221,14 @@ siteAccessBtn.addEventListener('click', async () => {
       }
     }
   } else {
-    await api.permissions.remove({
-      origins: [currentOriginPattern]
-    });
+    try {
+      await api.permissions.remove({
+        origins: [currentOriginPattern]
+      });
+    } catch {
+      siteHintEl.textContent = 'Could not revoke permission here. Try Settings → Site Permissions.';
+      return;
+    }
     if (currentTabId != null && api.tabs?.sendMessage) {
       try {
         await api.tabs.sendMessage(currentTabId, { type: 'DEACTIVATE' });

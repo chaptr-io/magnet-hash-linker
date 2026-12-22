@@ -20,6 +20,9 @@ const domainCategoriesList = document.getElementById('domainCategoriesList');
 const addDomainCategoryBtn = document.getElementById('addDomainCategoryBtn');
 const sitePermissionsList = document.getElementById('sitePermissionsList');
 const revokeAllPermissionsBtn = document.getElementById('revokeAllPermissionsBtn');
+const addPermissionInput = document.getElementById('addPermissionInput');
+const addPermissionBtn = document.getElementById('addPermissionBtn');
+const addPermissionStatus = document.getElementById('addPermissionStatus');
 
 const els = {
   enabled: document.getElementById('enabled'),
@@ -301,6 +304,47 @@ revokeAllPermissionsBtn.addEventListener('click', async () => {
     await renderSitePermissions();
   }
 });
+
+function setAddPermissionStatus(message, isOk = false) {
+  if (!addPermissionStatus) return;
+  addPermissionStatus.className = message ? `test-result ${isOk ? 'ok' : 'err'}` : 'test-result';
+  addPermissionStatus.textContent = message;
+}
+
+if (addPermissionBtn && addPermissionInput) {
+  addPermissionBtn.addEventListener('click', async () => {
+    const raw = addPermissionInput.value.trim();
+    if (!raw) {
+      setAddPermissionStatus('Enter a URL or domain (e.g. audiobookbay.lu).');
+      return;
+    }
+
+    const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const origins = getOriginPatterns(normalized);
+    if (origins.length === 0) {
+      setAddPermissionStatus('Enter a valid http(s) URL or domain.');
+      return;
+    }
+
+    if (!api.permissions?.request) {
+      setAddPermissionStatus('Browser permissions API is unavailable.');
+      return;
+    }
+
+    try {
+      const granted = await api.permissions.request({ origins });
+      if (!granted) {
+        setAddPermissionStatus(`✗ Permission not granted for ${origins[0]}`);
+        return;
+      }
+      addPermissionInput.value = '';
+      setAddPermissionStatus(`✓ Granted access to ${formatOriginLabel(origins[0])}`, true);
+      await renderSitePermissions();
+    } catch (err) {
+      setAddPermissionStatus(`✗ ${err?.message || 'Permission request failed.'}`);
+    }
+  });
+}
 
 if (api.permissions?.onAdded) {
   api.permissions.onAdded.addListener(() => {
